@@ -2,6 +2,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/gosh-dl-cli)](https://crates.io/crates/gosh-dl-cli)
 [![Engine docs](https://img.shields.io/docsrs/gosh-dl)](https://docs.rs/gosh-dl/latest/gosh_dl/)
+[![Docs available on Context7](https://img.shields.io/badge/Context7-docs%20available-blue.svg)](https://context7.com/goshitsarch-eng/gosh-dl-cli)
 [![CI](https://github.com/goshitsarch-eng/gosh-dl-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/goshitsarch-eng/gosh-dl-cli/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
