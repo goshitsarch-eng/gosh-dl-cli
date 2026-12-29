@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use gosh_dl::DownloadState;
@@ -19,28 +20,44 @@ pub fn init_color(force: Option<bool>) {
     COLOR_MODE.store(mode, Ordering::Relaxed);
 }
 
+/// Whether to color what goes to stderr, the only place `gosh` uses color
+/// outside the TUI.
 pub fn color_enabled() -> bool {
     match COLOR_MODE.load(Ordering::Relaxed) {
         COLOR_ENABLED => true,
         COLOR_DISABLED => false,
-        _ => std::env::var_os("NO_COLOR").is_none(),
+        _ => auto_color(std::io::stderr().is_terminal()),
     }
+}
+
+fn auto_color(terminal: bool) -> bool {
+    terminal
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
 }
 
 pub fn print_error(msg: &str) {
-    if color_enabled() {
-        eprintln!("\x1b[1;31merror\x1b[0m: {msg}");
-    } else {
-        eprintln!("error: {msg}");
+    print_labelled("error", "31", msg);
+}
+
+/// Hidden by `--quiet`.
+pub fn print_warning(msg: &str) {
+    if !crate::out::is_quiet() {
+        print_labelled("warning", "33", msg);
     }
 }
 
-pub fn print_warning(msg: &str) {
-    if color_enabled() {
-        eprintln!("\x1b[1;33mwarning\x1b[0m: {msg}");
+fn print_labelled(label: &str, color: &str, msg: &str) {
+    use std::io::Write;
+    // The message can quote a server or a file name; the label is ours.
+    let msg = msg.lines().map(crate::out::clean).collect::<Vec<_>>();
+    let msg = msg.join("\n");
+    let mut stderr = std::io::stderr();
+    let _ = if color_enabled() {
+        writeln!(stderr, "\x1b[1;{color}m{label}\x1b[0m: {msg}")
     } else {
-        eprintln!("warning: {msg}");
-    }
+        writeln!(stderr, "{label}: {msg}")
+    };
 }
 
 /// Format bytes-per-second as a human-readable speed string (no "/s" suffix).
@@ -244,11 +261,11 @@ mod tests {
         }
         init_color(None);
         assert!(!color_enabled());
+        assert!(!auto_color(true));
 
         unsafe {
             std::env::remove_var("NO_COLOR");
         }
-        init_color(None);
-        assert!(color_enabled());
+        assert!(!auto_color(false), "a log file must not get color codes");
     }
 }

@@ -4,23 +4,40 @@ use anyhow::Result;
 
 use crate::cli::{ConfigAction, ConfigArgs};
 use crate::config::CliConfig;
+use crate::format::print_warning;
 
-pub async fn execute(
+/// `load` gives the settings in effect. It is only called by the actions that
+/// need them: a file with a mistake in it must not stop `config set` from
+/// correcting the mistake, or `config path` from saying where it is.
+pub fn execute(
     args: ConfigArgs,
-    config: &CliConfig,
     config_path: Option<&Path>,
+    load: impl Fn() -> Result<CliConfig>,
 ) -> Result<()> {
+    let effective = || -> Result<CliConfig> {
+        let config = load()?;
+        if let Err(e) = config.validate() {
+            print_warning(&format!("The configuration is not valid: {e:#}"));
+        }
+        Ok(config)
+    };
     match args.action {
-        ConfigAction::Show => show_config(config),
+        ConfigAction::Show => show_config(&effective()?),
         ConfigAction::Path => show_path(config_path),
-        ConfigAction::Get { key } => get_config_value(config, &key),
-        ConfigAction::Set { key, value } => set_config_value(&key, &value, config_path),
+        ConfigAction::Get { key } => get_config_value(&effective()?, &key),
+        ConfigAction::Set { key, value } => {
+            set_config_value(&key, &value, config_path)?;
+            if let Err(e) = load().and_then(|config| config.validate()) {
+                print_warning(&format!("The configuration still has a mistake: {e:#}"));
+            }
+            Ok(())
+        }
     }
 }
 
 fn show_config(config: &CliConfig) -> Result<()> {
     let toml_str = toml::to_string_pretty(config)?;
-    println!("{}", toml_str);
+    outln!("{}", toml_str);
     Ok(())
 }
 
@@ -28,19 +45,19 @@ fn show_path(config_path: Option<&Path>) -> Result<()> {
     let path = config_path
         .map(Path::to_path_buf)
         .unwrap_or_else(CliConfig::default_path);
-    println!("{}", path.display());
+    outln!("{}", path.display());
 
     if path.exists() {
-        println!("(file exists)");
+        noteln!("(file exists)");
     } else {
-        println!("(file does not exist - using defaults)");
+        noteln!("(file does not exist - using defaults)");
     }
 
     Ok(())
 }
 
 fn get_config_value(config: &CliConfig, key: &str) -> Result<()> {
-    println!("{}", value_of(config, key)?);
+    outln!("{}", value_of(config, key)?);
     Ok(())
 }
 
@@ -95,16 +112,14 @@ pub fn value_of(config: &CliConfig, key: &str) -> Result<String> {
 }
 
 fn set_config_value(key: &str, value: &str, config_path: Option<&Path>) -> Result<()> {
-    // Load current config from the same path the CLI used
-    let mut config = CliConfig::load(config_path)?;
+    // Checked on its own, on top of valid defaults: whatever else may be
+    // wrong with the file is not this command's business.
+    let mut config = CliConfig::default();
     apply_value(&mut config, key, value)?;
-
-    // Validate before saving
     config.validate()?;
 
-    // Save the updated config to the same path
-    config.save(config_path)?;
-    println!("Configuration saved: {} = {}", key, value);
+    CliConfig::save_key(config_path, key, &config)?;
+    sayln!("Configuration saved: {} = {}", key, value);
 
     Ok(())
 }
@@ -134,10 +149,10 @@ pub fn apply_value(config: &mut CliConfig, key: &str, value: &str) -> Result<()>
             config.general.log_level = value.to_string();
         }
         ["engine", "max_concurrent_downloads"] => {
-            config.engine.max_concurrent_downloads = value.parse()?;
+            config.engine.max_concurrent_downloads = parse_number(value)?;
         }
         ["engine", "max_connections_per_download"] => {
-            config.engine.max_connections_per_download = value.parse()?;
+            config.engine.max_connections_per_download = parse_number(value)?;
         }
         ["engine", "min_segment_size"] => {
             config.engine.min_segment_size = parse_size(value)?;
@@ -169,28 +184,28 @@ pub fn apply_value(config: &mut CliConfig, key: &str, value: &str) -> Result<()>
             config.engine.enable_lpd = parse_bool(value)?;
         }
         ["engine", "max_peers"] => {
-            config.engine.max_peers = value.parse()?;
+            config.engine.max_peers = parse_number(value)?;
         }
         ["engine", "seed_ratio"] => {
-            config.engine.seed_ratio = value.parse()?;
+            config.engine.seed_ratio = parse_number(value)?;
         }
         ["engine", "proxy_url"] => {
             config.engine.proxy_url = parse_optional_string(value);
         }
         ["engine", "connect_timeout"] => {
-            config.engine.connect_timeout = value.parse()?;
+            config.engine.connect_timeout = parse_number(value)?;
         }
         ["engine", "read_timeout"] => {
-            config.engine.read_timeout = value.parse()?;
+            config.engine.read_timeout = parse_number(value)?;
         }
         ["engine", "max_retries"] => {
-            config.engine.max_retries = value.parse()?;
+            config.engine.max_retries = parse_number(value)?;
         }
         ["engine", "accept_invalid_certs"] => {
             config.engine.accept_invalid_certs = parse_bool(value)?;
         }
         ["tui", "refresh_rate_ms"] => {
-            config.tui.refresh_rate_ms = value.parse()?;
+            config.tui.refresh_rate_ms = parse_number(value)?;
         }
         ["tui", "theme"] => {
             config.tui.theme = value.to_string();
@@ -205,6 +220,11 @@ pub fn apply_value(config: &mut CliConfig, key: &str, value: &str) -> Result<()>
     }
 
     Ok(())
+}
+
+fn parse_number<T: std::str::FromStr>(value: &str) -> Result<T> {
+    let number = value.trim().parse();
+    number.map_err(|_| anyhow::anyhow!("Expected a number, got '{}'", value))
 }
 
 fn is_unlimited(value: &str) -> bool {

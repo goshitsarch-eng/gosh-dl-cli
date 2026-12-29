@@ -18,18 +18,13 @@ pub async fn execute(args: ListArgs, app: &App, output: OutputFormat) -> Result<
 
     if args.ids_only {
         for dl in &downloads {
-            println!("{}", dl.id.to_gid());
+            outln!("{}", dl.id.to_gid());
         }
         return Ok(());
     }
 
     match output {
-        OutputFormat::Json => {
-            println!("{}", serde_json::to_string(&downloads)?);
-        }
-        OutputFormat::JsonPretty => {
-            println!("{}", serde_json::to_string_pretty(&downloads)?);
-        }
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&downloads, output)?,
         OutputFormat::Table => {
             print_download_table(&downloads);
         }
@@ -46,7 +41,7 @@ pub async fn execute(args: ListArgs, app: &App, output: OutputFormat) -> Result<
             stats.download_speed,
             stats.upload_speed,
         ) {
-            println!("{line}");
+            outln!("{line}");
         }
     }
 

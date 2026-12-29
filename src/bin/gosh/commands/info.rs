@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::cli::{InfoArgs, OutputFormat};
 use crate::format::format_size;
+use crate::out::clean;
 
 #[derive(Serialize)]
 struct TorrentInfo {
@@ -43,12 +44,7 @@ pub async fn execute(args: InfoArgs, output: OutputFormat) -> Result<()> {
     let info = build_torrent_info(&metainfo);
 
     match output {
-        OutputFormat::Json => {
-            println!("{}", serde_json::to_string(&info)?);
-        }
-        OutputFormat::JsonPretty => {
-            println!("{}", serde_json::to_string_pretty(&info)?);
-        }
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&info, output)?,
         OutputFormat::Table => {
             print_torrent_info(&info);
         }
@@ -95,63 +91,64 @@ fn build_torrent_info(metainfo: &Metainfo) -> TorrentInfo {
 }
 
 fn print_torrent_info(info: &TorrentInfo) {
-    println!("=== Torrent Information ===");
-    println!("Name: {}", info.name);
-    println!("Info Hash: {}", info.info_hash);
-    println!(
+    outln!("=== Torrent Information ===");
+    outln!("Name: {}", clean(&info.name));
+    outln!("Info Hash: {}", info.info_hash);
+    outln!(
         "Size: {} ({} bytes)",
-        info.total_size_human, info.total_size
+        info.total_size_human,
+        info.total_size
     );
-    println!("Piece Size: {}", format_size(info.piece_length));
-    println!("Pieces: {}", info.piece_count);
+    outln!("Piece Size: {}", format_size(info.piece_length));
+    outln!("Pieces: {}", info.piece_count);
     if info.private {
-        println!("Private: Yes");
+        outln!("Private: Yes");
     }
-    println!();
+    outln!();
 
     if let Some(ref announce) = info.announce {
-        println!("=== Tracker ===");
-        println!("Primary: {}", announce);
+        outln!("=== Tracker ===");
+        outln!("Primary: {}", clean(announce));
     }
 
     if !info.trackers.is_empty() {
-        println!("Tracker Tiers:");
+        outln!("Tracker Tiers:");
         for (tier, trackers) in info.trackers.iter().enumerate() {
-            println!("  Tier {}:", tier + 1);
+            outln!("  Tier {}:", tier + 1);
             for tracker in trackers {
-                println!("    - {}", tracker);
+                outln!("    - {}", clean(tracker));
             }
         }
-        println!();
+        outln!();
     }
 
     if !info.web_seeds.is_empty() {
-        println!("=== Web Seeds ===");
+        outln!("=== Web Seeds ===");
         for seed in &info.web_seeds {
-            println!("  - {}", seed);
+            outln!("  - {}", clean(seed));
         }
-        println!();
+        outln!();
     }
 
-    println!("=== Files ({}) ===", info.files.len());
+    outln!("=== Files ({}) ===", info.files.len());
     for file in &info.files {
-        println!(
+        outln!(
             "  [{:3}] {:>10}  {}",
             file.index,
             file.size_human,
-            file.path.display()
+            clean(&file.path.to_string_lossy())
         );
     }
-    println!();
+    outln!();
 
-    println!("=== Metadata ===");
+    outln!("=== Metadata ===");
     if let Some(ref date) = info.creation_date {
-        println!("Created: {}", date);
+        outln!("Created: {}", date);
     }
     if let Some(ref by) = info.created_by {
-        println!("Created By: {}", by);
+        outln!("Created By: {}", clean(by));
     }
     if let Some(ref comment) = info.comment {
-        println!("Comment: {}", comment);
+        outln!("Comment: {}", clean(comment));
     }
 }

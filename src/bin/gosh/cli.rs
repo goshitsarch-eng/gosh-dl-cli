@@ -22,7 +22,7 @@ pub struct Cli {
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     pub verbose: u8,
 
-    /// Suppress all output except errors
+    /// Print only errors and requested data: no progress, notices or confirmations
     #[arg(short, long, global = true)]
     pub quiet: bool,
 
@@ -54,9 +54,13 @@ pub struct Cli {
     #[arg(long = "cookie")]
     pub cookies: Vec<String>,
 
-    /// Expected checksum (format: "md5:xxx" or "sha256:xxx")
+    /// Expected checksum, "md5:HASH" or "sha256:HASH" (single HTTP download only)
     #[arg(long)]
     pub checksum: Option<String>,
+
+    /// Save under the name the server suggests (Content-Disposition), if any
+    #[arg(long)]
+    pub content_disposition: bool,
 
     /// Alternative URL serving the same file (repeatable; single HTTP download only)
     #[arg(long = "alt-url", value_name = "URL")]
@@ -66,7 +70,7 @@ pub struct Cli {
     #[arg(short = 'x', long)]
     pub max_connections: Option<usize>,
 
-    /// Maximum download speed (bytes/sec, supports K/M/G suffixes)
+    /// Maximum download speed (bytes per second, or with a suffix: 500K, 1.5M)
     #[arg(long)]
     pub max_speed: Option<String>,
 
@@ -161,6 +165,9 @@ pub enum Commands {
     /// Set download priority
     Priority(PriorityArgs),
 
+    /// Set a download's own speed limits
+    Limit(LimitArgs),
+
     /// Check a download's data on disk
     Verify(VerifyArgs),
 
@@ -223,9 +230,13 @@ pub struct AddArgs {
     #[arg(long = "cookie")]
     pub cookies: Vec<String>,
 
-    /// Expected checksum (format: "md5:xxx" or "sha256:xxx")
+    /// Expected checksum, "md5:HASH" or "sha256:HASH" (single HTTP download only)
     #[arg(long)]
     pub checksum: Option<String>,
+
+    /// Save under the name the server suggests (Content-Disposition), if any
+    #[arg(long)]
+    pub content_disposition: bool,
 
     /// Alternative URL serving the same file (repeatable; single HTTP download only)
     #[arg(long = "alt-url", value_name = "URL")]
@@ -235,7 +246,7 @@ pub struct AddArgs {
     #[arg(short = 'x', long)]
     pub max_connections: Option<usize>,
 
-    /// Maximum download speed (bytes/sec, supports K/M/G suffixes)
+    /// Maximum download speed (bytes per second, or with a suffix: 500K, 1.5M)
     #[arg(long)]
     pub max_speed: Option<String>,
 
@@ -307,6 +318,21 @@ pub struct CancelArgs {
 }
 
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("limits").required(true).multiple(true).args(["down", "up"])))]
+pub struct LimitArgs {
+    /// Download ID (full UUID or short GID)
+    pub id: String,
+
+    /// Download limit, such as 500K or 1.5M ('none' lifts it)
+    #[arg(long, value_name = "SPEED")]
+    pub down: Option<String>,
+
+    /// Upload limit, for torrents ('none' lifts it)
+    #[arg(long, value_name = "SPEED")]
+    pub up: Option<String>,
+}
+
+#[derive(Args)]
 pub struct CancelAllArgs {
     /// Also delete downloaded files
     #[arg(long, alias = "delete")]
@@ -337,6 +363,10 @@ pub struct MirrorArgs {
     /// Allow following links to other hosts
     #[arg(long)]
     pub span_hosts: bool,
+
+    /// Also send headers, cookies, referer and URL credentials to other hosts
+    #[arg(long, requires = "span_hosts")]
+    pub share_headers: bool,
 
     /// Restrict discovered URLs to this path prefix
     #[arg(long, value_name = "PREFIX")]
@@ -394,7 +424,7 @@ pub struct MirrorArgs {
     #[arg(short = 'x', long)]
     pub max_connections: Option<usize>,
 
-    /// Maximum download speed per file (bytes/sec, supports K/M/G suffixes)
+    /// Maximum download speed per file (bytes per second, or with a suffix: 500K, 1.5M)
     #[arg(long)]
     pub max_speed: Option<String>,
 }

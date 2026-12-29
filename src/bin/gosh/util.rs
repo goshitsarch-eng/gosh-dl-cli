@@ -1,12 +1,17 @@
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use gosh_dl::{DownloadEngine, DownloadId};
+use std::path::{Path, PathBuf};
 
 /// Process exit codes shared by direct-download and mirror modes
 pub mod exit_codes {
     pub const SUCCESS: i32 = 0;
     pub const PARTIAL_FAILURE: i32 = 1;
     pub const TOTAL_FAILURE: i32 = 2;
+    /// Ctrl+C
     pub const INTERRUPTED: i32 = 130;
+    /// SIGTERM
+    #[cfg(unix)]
+    pub const TERMINATED: i32 = 143;
 }
 
 /// Parse a download ID string, supporting both full UUIDs and short GIDs.
@@ -20,8 +25,14 @@ pub fn resolve_download_id(s: &str, engine: &DownloadEngine) -> Result<DownloadI
         return Ok(DownloadId::from_uuid(uuid));
     }
 
+    // Every ID starts with the empty string: with a single download saved,
+    // `gosh cancel "$UNSET" -y --delete` used to delete it.
+    let normalized = s.trim().to_lowercase();
+    if normalized.is_empty() {
+        bail!("The download ID is empty");
+    }
+
     // Try matching by GID prefix (search through downloads)
-    let normalized = s.to_lowercase();
     let downloads = engine.list();
 
     let matches: Vec<_> = downloads
@@ -95,7 +106,31 @@ pub fn resolve_download_ids(
             .collect());
     }
 
-    ids.iter().map(|s| resolve_download_id(s, engine)).collect()
+    let mut resolved = Vec::new();
+    for id in ids {
+        let id = resolve_download_id(id, engine)?;
+        if !resolved.contains(&id) {
+            resolved.push(id);
+        }
+    }
+    Ok(resolved)
+}
+
+/// Replace a leading `~` with the home directory. The shell does this for
+/// arguments, but not for `--dir=~/x`, the config file, or the TUI.
+pub fn expand_tilde(path: &Path) -> PathBuf {
+    match (path.strip_prefix("~"), dirs::home_dir()) {
+        (Ok(rest), Some(home)) if rest.as_os_str().is_empty() => home,
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// The absolute form of a directory given by the user. It is stored with the
+/// download, which may be resumed from somewhere else.
+pub fn absolute_dir(path: &Path) -> Result<PathBuf> {
+    let path = expand_tilde(path);
+    std::path::absolute(&path).with_context(|| format!("Invalid directory '{}'", path.display()))
 }
 
 /// Hand a parsed input to the engine and return the downloads it created.
@@ -152,9 +187,11 @@ pub fn validate_alt_urls(
     Ok(())
 }
 
-/// Truncate a string to `max_len` bytes, appending "..." if truncated.
-/// Safe for UTF-8: always cuts on a char boundary.
+/// Truncate a string to `max_len` bytes for display, appending "..." if
+/// truncated. Safe for UTF-8 (always cuts on a char boundary) and for the
+/// terminal (control characters are replaced).
 pub fn truncate_str(s: &str, max_len: usize) -> String {
+    let s = &*crate::out::clean(s);
     if s.len() <= max_len {
         return s.to_string();
     }
@@ -192,33 +229,85 @@ pub fn sanitize_filename(name: &str) -> Result<String> {
 }
 
 /// Parse a checksum string in the format "md5:HASH" or "sha256:HASH".
+///
+/// The hash is checked here: a truncated one can never match, and finding
+/// that out after downloading the whole file is too late.
 pub fn parse_checksum(s: &str) -> Result<gosh_dl::http::ExpectedChecksum> {
-    if let Some(hash) = s.strip_prefix("md5:") {
-        Ok(gosh_dl::http::ExpectedChecksum::md5(hash.to_string()))
-    } else if let Some(hash) = s.strip_prefix("sha256:") {
-        Ok(gosh_dl::http::ExpectedChecksum::sha256(hash.to_string()))
-    } else {
+    use gosh_dl::http::ExpectedChecksum;
+    let Some((algorithm, hash)) = s.trim().split_once(':') else {
         bail!("Invalid checksum format. Use 'md5:HASH' or 'sha256:HASH'")
+    };
+    let hash = hash.trim();
+    let (digits, checksum) = match algorithm.to_ascii_lowercase().as_str() {
+        "md5" => (32, ExpectedChecksum::md5(hash)),
+        "sha256" | "sha-256" => (64, ExpectedChecksum::sha256(hash)),
+        _ => bail!("Invalid checksum format. Use 'md5:HASH' or 'sha256:HASH'"),
+    };
+    if hash.len() != digits || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!(
+            "Invalid {} checksum: expected {digits} hexadecimal digits, got '{hash}'",
+            algorithm.to_ascii_lowercase()
+        );
+    }
+    Ok(checksum)
+}
+
+/// Parse a size or a speed: a number with an optional K, M or G suffix
+/// (powers of 1024), such as `512K`, `1.5M` or `10MB`. `KiB` and a trailing
+/// `/s` are understood too.
+pub fn parse_speed(s: &str) -> Result<u64> {
+    let invalid = || {
+        anyhow::anyhow!(
+            "Invalid size or speed '{}'. Use a number with an optional K, M or G suffix, such as 500K or 1.5M",
+            s.trim()
+        )
+    };
+    let text = s.trim().to_ascii_uppercase();
+    let text = text.strip_suffix("/S").unwrap_or(&text);
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let (number, suffix) = text.split_at(split);
+    let multiplier: u64 = match suffix.trim() {
+        "" | "B" => 1,
+        "K" | "KB" | "KIB" => 1 << 10,
+        "M" | "MB" | "MIB" => 1 << 20,
+        "G" | "GB" | "GIB" => 1 << 30,
+        _ => return Err(invalid()),
+    };
+    let too_large = || anyhow::anyhow!("Speed value is too large");
+
+    // Whole numbers stay exact; only a fraction goes through floating point.
+    if number.contains('.') {
+        let bytes = number.parse::<f64>().map_err(|_| invalid())? * multiplier as f64;
+        if bytes >= u64::MAX as f64 {
+            return Err(too_large());
+        }
+        // "0.0001" must not turn into 0, which means unlimited.
+        return Ok(if bytes > 0.0 {
+            (bytes as u64).max(1)
+        } else {
+            0
+        });
+    }
+    match number.parse::<u64>() {
+        Ok(number) => number.checked_mul(multiplier).ok_or_else(too_large),
+        Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Err(too_large()),
+        Err(_) => Err(invalid()),
     }
 }
 
-/// Parse a speed string with optional K/M/G suffix into bytes per second.
-pub fn parse_speed(s: &str) -> Result<u64> {
-    let s = s.trim().to_uppercase();
-
-    let (number, multiplier) = if let Some(num) = s.strip_suffix('K') {
-        (num, 1024)
-    } else if let Some(num) = s.strip_suffix('M') {
-        (num, 1024 * 1024)
-    } else if let Some(num) = s.strip_suffix('G') {
-        (num, 1024 * 1024 * 1024)
-    } else {
-        (s.as_str(), 1)
-    };
-    number
-        .parse::<u64>()?
-        .checked_mul(multiplier)
-        .ok_or_else(|| anyhow::anyhow!("Speed value is too large"))
+/// Parse "Name: Value" header arguments.
+pub fn parse_headers(headers: &[String]) -> Result<Vec<(String, String)>> {
+    headers
+        .iter()
+        .map(|header| match header.split_once(':') {
+            Some((name, value)) if !name.trim().is_empty() => {
+                Ok((name.trim().to_string(), value.trim().to_string()))
+            }
+            _ => bail!("Invalid header format '{}'. Expected 'Name: Value'", header),
+        })
+        .collect()
 }
 
 /// Parse a comma-separated file index list into a non-empty vector.
@@ -349,7 +438,77 @@ mod tests {
 
     #[test]
     fn test_parse_speed_invalid() {
-        assert!(parse_speed("abc").is_err());
+        for text in [
+            "abc", "", "K", "-1", "1.2.3M", "1.", ".", "5X", "1 2", "1e3",
+        ] {
+            let result = parse_speed(text);
+            // "1." is a number to most people; everything else is not one.
+            if text == "1." {
+                assert_eq!(result.unwrap(), 1);
+                continue;
+            }
+            let message = result.expect_err(text).to_string();
+            assert!(
+                message.contains("such as 500K or 1.5M"),
+                "{text}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn speeds_accept_the_common_spellings() {
+        for (text, bytes) in [
+            ("0", 0),
+            ("1.5M", 3 << 19),
+            ("0.5k", 512),
+            ("10MB", 10 << 20),
+            ("10 MiB", 10 << 20),
+            ("500KB/s", 500 << 10),
+            ("100B", 100),
+            ("0.0001", 1),
+        ] {
+            assert_eq!(parse_speed(text).unwrap(), bytes, "{text}");
+        }
+        for text in [
+            "99999999999G",
+            "99999999999999999999999",
+            "9999999999999.5G",
+        ] {
+            assert!(parse_speed(text)
+                .unwrap_err()
+                .to_string()
+                .contains("too large"));
+        }
+    }
+
+    #[test]
+    fn checksums_are_checked_before_the_download() {
+        let md5 = "D41D8CD98F00B204E9800998ECF8427E";
+        assert_eq!(
+            parse_checksum(&format!("MD5:{md5}")).unwrap().value,
+            md5.to_lowercase()
+        );
+        assert!(parse_checksum(&format!("sha-256: {}", "a".repeat(64))).is_ok());
+        for bad in [
+            "sha256:abc".to_string(),
+            format!("sha256:{md5}"),
+            format!("md5:{}", "g".repeat(32)),
+            "md5:".to_string(),
+            "sha1:abc".to_string(),
+            md5.to_string(),
+        ] {
+            assert!(parse_checksum(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn tilde_and_relative_directories_are_resolved() {
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(expand_tilde(Path::new("~/x/y")), home.join("x/y"));
+        assert_eq!(expand_tilde(Path::new("~")), home);
+        assert_eq!(expand_tilde(Path::new("/a/~/b")), Path::new("/a/~/b"));
+        assert_eq!(expand_tilde(Path::new("~other/x")), Path::new("~other/x"));
+        assert!(absolute_dir(Path::new("sub")).unwrap().is_absolute());
     }
 
     #[test]

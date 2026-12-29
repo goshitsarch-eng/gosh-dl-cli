@@ -1,6 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+#[macro_use]
+mod out;
 
 mod app;
 mod cli;
@@ -9,6 +12,8 @@ mod config;
 mod direct;
 mod format;
 mod input;
+mod interrupt;
+mod monitor;
 mod output;
 #[cfg(feature = "tui")]
 mod tui;
@@ -25,12 +30,20 @@ async fn main() {
             1
         }
     };
+    let code = match out::finish() {
+        Some(e) if code == 0 => {
+            format::print_error(&format!("Failed to write the output: {e}"));
+            1
+        }
+        _ => code,
+    };
     std::process::exit(code);
 }
 
 async fn run() -> Result<i32> {
     // Parse CLI arguments
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    out::set_quiet(cli.quiet);
 
     // Initialize color output
     format::init_color(match cli.color {
@@ -41,19 +54,35 @@ async fn run() -> Result<i32> {
 
     // Handle completions early (no engine needed)
     if let Some(Commands::Completions(ref args)) = cli.command {
-        clap_complete::generate(
-            args.shell,
-            &mut Cli::command(),
-            "gosh",
-            &mut std::io::stdout(),
-        );
+        let mut script = Vec::new();
+        clap_complete::generate(args.shell, &mut Cli::command(), "gosh", &mut script);
+        out::write_stdout(&script);
         return Ok(0);
+    }
+
+    // These two need neither a working configuration nor the storage.
+    match cli.command.take() {
+        Some(Commands::Config(args)) => {
+            commands::config::execute(args, cli.config.as_deref(), || effective_config(&cli))?;
+            return Ok(0);
+        }
+        Some(Commands::Info(args)) => {
+            commands::info::execute(args, cli.output).await?;
+            return Ok(0);
+        }
+        other => cli.command = other,
     }
 
     let config = load_runtime_config(&cli)?;
     let interactive = cfg!(feature = "tui") && cli.command.is_none() && cli.urls.is_empty();
     setup_logging(cli.verbose, cli.quiet, &config, interactive)?;
 
+    if let Some(path) = cli.config.as_deref().filter(|path| !path.exists()) {
+        format::print_warning(&format!(
+            "Config file {} does not exist; using the defaults",
+            path.display()
+        ));
+    }
     if cli.insecure {
         format::print_warning("TLS certificate verification disabled");
     }
@@ -61,11 +90,15 @@ async fn run() -> Result<i32> {
     // Route to appropriate handler
     if let Some(cmd) = cli.command {
         // Subcommand provided - run it
-        run_command(cmd, config, cli.output, cli.config.clone()).await
+        run_command(cmd, config, cli.output).await
     } else if !cli.urls.is_empty() {
         // URLs provided without subcommand - direct download mode
-        let opts = direct::DirectOptions {
+        let args = cli::AddArgs {
             urls: cli.urls,
+            input_file: None,
+            wait: true,
+            priority: cli::Priority::Normal,
+            content_disposition: cli.content_disposition,
             dir: cli.dir,
             out: cli.out,
             headers: cli.headers,
@@ -80,11 +113,17 @@ async fn run() -> Result<i32> {
             select_files: cli.select_files,
             seed_ratio: cli.seed_ratio,
         };
-        direct::execute(opts, config).await
+        direct::execute(args, config).await
     } else {
         // No URLs and no subcommand - launch TUI
         #[cfg(feature = "tui")]
         {
+            use std::io::IsTerminal;
+            if !std::io::stdout().is_terminal() {
+                anyhow::bail!(
+                    "The interactive interface needs a terminal. To download without it, pass a URL (see gosh --help)"
+                );
+            }
             run_tui(config, cli.config).await?;
             Ok(0)
         }
@@ -97,10 +136,24 @@ async fn run() -> Result<i32> {
 }
 
 fn load_runtime_config(cli: &Cli) -> Result<config::CliConfig> {
+    let config = effective_config(cli)?;
+    config.validate().with_context(|| {
+        let path = cli.config.clone();
+        let path = path.unwrap_or_else(config::CliConfig::default_path);
+        format!(
+            "Invalid configuration (file: {}; 'gosh config set' can correct it)",
+            path.display()
+        )
+    })?;
+    Ok(config)
+}
+
+/// The config file with this run's environment and options on top.
+fn effective_config(cli: &Cli) -> Result<config::CliConfig> {
     let mut config = config::CliConfig::load(cli.config.as_deref())?;
     config.apply_env_overrides();
     apply_cli_overrides(&mut config, cli);
-    config.validate()?;
+    config.resolve_paths()?;
     Ok(config)
 }
 
@@ -170,7 +223,9 @@ fn setup_logging(
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(false)
-                .with_ansi(!interactive && config.general.log_file.is_none())
+                .with_ansi(
+                    !interactive && config.general.log_file.is_none() && format::color_enabled(),
+                )
                 .with_writer(writer),
         )
         .init();
@@ -182,22 +237,7 @@ async fn run_command(
     cmd: Commands,
     config: config::CliConfig,
     output_format: cli::OutputFormat,
-    config_path: Option<std::path::PathBuf>,
 ) -> Result<i32> {
-    // Local metadata/configuration commands must not open the download database.
-    let cmd = match cmd {
-        Commands::Config(args) => {
-            return commands::config::execute(args, &config, config_path.as_deref())
-                .await
-                .map(|()| 0)
-        }
-        Commands::Info(args) => {
-            return commands::info::execute(args, output_format)
-                .await
-                .map(|()| 0)
-        }
-        other => other,
-    };
     let app = app::App::new(config).await?;
 
     let result = match cmd {
@@ -208,28 +248,26 @@ async fn run_command(
         Commands::Status(args) => commands::status::execute(args, &app, output_format)
             .await
             .map(|()| 0),
-        Commands::Pause(args) => commands::pause::execute(args, &app).await.map(|()| 0),
+        Commands::Pause(args) => commands::pause::execute(args, &app, output_format).await,
         Commands::Resume(args) => commands::resume::execute(args, &app, output_format).await,
-        Commands::Cancel(args) => commands::cancel::execute(args, &app).await.map(|()| 0),
+        Commands::Cancel(args) => commands::cancel::execute(args, &app, output_format).await,
         Commands::PauseAll => commands::batch::pause_all(&app, output_format).await,
         Commands::ResumeAll => commands::batch::resume_all(&app, output_format).await,
         Commands::CancelAll(args) => commands::batch::cancel_all(args, &app, output_format).await,
         Commands::Mirror(args) => commands::mirror::execute(*args, &app, output_format).await,
-        Commands::Priority(args) => commands::priority::execute(args, &app).await.map(|()| 0),
+        Commands::Priority(args) => commands::priority::execute(args, &app, output_format)
+            .await
+            .map(|()| 0),
+        Commands::Limit(args) => commands::priority::limit(args, &app, output_format)
+            .await
+            .map(|()| 0),
         Commands::Verify(args) => commands::verify::verify(args, &app, output_format).await,
         Commands::Repair(args) => commands::verify::repair(args, &app, output_format).await,
         Commands::Stats => commands::stats::execute(&app, output_format)
             .await
             .map(|()| 0),
-        Commands::Info(args) => commands::info::execute(args, output_format)
-            .await
-            .map(|()| 0),
-        Commands::Config(args) => {
-            commands::config::execute(args, &app.config, config_path.as_deref())
-                .await
-                .map(|()| 0)
-        }
-        Commands::Completions(_) => Ok(0), // handled before engine init
+        // Handled before the engine is started
+        Commands::Info(_) | Commands::Config(_) | Commands::Completions(_) => Ok(0),
     };
 
     // Always shut the engine down cleanly, even if the command failed
@@ -319,8 +357,6 @@ mod tests {
         .unwrap();
 
         let err = load_runtime_config(&cli).unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("engine.max_peers must be at least 1"));
+        assert!(format!("{err:#}").contains("engine.max_peers must be at least 1"));
     }
 }

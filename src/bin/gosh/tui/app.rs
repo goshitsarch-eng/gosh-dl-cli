@@ -35,6 +35,8 @@ type MirrorTask = tokio::task::JoinHandle<(String, gosh_dl::Result<gosh_dl::Recu
 pub struct TuiApp {
     pub(super) engine: Arc<DownloadEngine>,
     pub(super) config: CliConfig,
+    /// Tells other `gosh` processes that this one is running
+    _storage_lock: Option<crate::app::StorageLock>,
     pub(super) config_path: Option<std::path::PathBuf>,
     pub(super) integrity_task: Option<IntegrityTask>,
     /// Mirror discoveries running in the background (crawling a directory
@@ -348,6 +350,7 @@ fn layout_for(width: u16, height: u16) -> LayoutMode {
 impl TuiApp {
     pub async fn new(config: CliConfig, config_path: Option<std::path::PathBuf>) -> Result<Self> {
         let engine = crate::app::create_engine(&config).await?;
+        let storage_lock = crate::app::StorageLock::acquire(&config);
         let theme = Theme::from_name(&config.tui.theme);
         let (terminal_width, terminal_height) = crossterm::terminal::size().unwrap_or((80, 24));
 
@@ -388,7 +391,16 @@ impl TuiApp {
             mirror_children: HashSet::new(),
             mirror_states: HashMap::new(),
             rows_dirty: false,
+            _storage_lock: None,
         };
+        if storage_lock.shared {
+            app.push_activity(
+                ActivityLevel::Error,
+                "another gosh process is using this storage; do not resume what it is downloading"
+                    .into(),
+            );
+        }
+        app._storage_lock = Some(storage_lock);
         app.refresh_rows();
         let restored = app.counts[0];
         app.push_activity(
@@ -406,6 +418,11 @@ impl TuiApp {
 
     pub fn theme(&self) -> &Theme {
         &self.theme
+    }
+
+    /// Place in the engine's queue, starting at 1.
+    pub fn queue_position(&self, id: DownloadId) -> Option<usize> {
+        self.engine.queue_position(id)
     }
 
     pub fn config(&self) -> &CliConfig {
@@ -444,12 +461,16 @@ impl TuiApp {
         self.mirror_tasks.len()
     }
 
-    fn save_settings(&mut self, config: CliConfig) -> Result<bool> {
+    fn save_settings(&mut self, draft: CliConfig) -> Result<bool> {
+        let mut config = draft.clone();
+        config.resolve_paths()?;
         config.validate()?;
         std::fs::create_dir_all(&config.general.download_dir)?;
         let engine_config = config.to_engine_config();
         engine_config.validate()?;
-        config.save(self.config_path.as_deref())?;
+        // `self.config` includes this run's options and environment, which
+        // must not end up in the file: only what was edited is written.
+        CliConfig::save_changes(self.config_path.as_deref(), &self.config, &draft)?;
         self.engine.set_config(engine_config)?;
         self.engine
             .set_file_conflict_policy(config.general.file_conflict.to_engine());
@@ -676,6 +697,7 @@ impl TuiApp {
                     // Input latency matters: draw immediately
                     draw = true;
                 }
+                AppEvent::Terminate => break,
                 AppEvent::Engine(event) => self.handle_engine_event(event),
                 AppEvent::RecursiveJob(event) => self.handle_recursive_event(event),
                 AppEvent::Tick | AppEvent::Resync => {

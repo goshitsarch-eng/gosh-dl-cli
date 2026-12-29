@@ -1,6 +1,6 @@
 [package]
 name = "gosh-dl-cli"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Command-line interface for the gosh-dl download engine"
@@ -22,7 +22,7 @@ path = "src/bin/gosh/main.rs"
 
 [dependencies]
 # Download engine
-gosh-dl = { version = "0.7.0", features = ["recursive-http", "metalink"] }
+gosh-dl = { version = "0.8.0", features = ["recursive-http", "metalink"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full", "sync", "time", "fs", "io-util"] }
@@ -33,7 +33,7 @@ dirs = "7"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 
 # Logging
 tracing = "0.1"
@@ -64,6 +64,7 @@ indicatif = "0.18"
 
 # Configuration file
 toml = "1"
+toml_edit = "0.25"
 directories = "6"
 
 # Error handling for CLI

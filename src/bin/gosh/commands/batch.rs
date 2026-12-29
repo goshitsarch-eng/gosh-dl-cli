@@ -1,15 +1,16 @@
 //! Batch operations: pause-all, resume-all, cancel-all
 //!
-//! Thin wrappers over the gosh-dl 0.6.2 batch engine APIs, reporting
+//! Thin wrappers over the engine's batch APIs, reporting
 //! per-download outcomes from `BatchResult`.
 
 use anyhow::Result;
 use gosh_dl::BatchResult;
 use serde::Serialize;
-use std::io::{self, Write};
 
 use crate::app::App;
 use crate::cli::{CancelAllArgs, OutputFormat};
+use crate::format::print_error;
+use crate::interrupt::Interrupt;
 use crate::util::exit_codes;
 
 /// Past-tense and infinitive forms for a batch verb, used in output.
@@ -50,10 +51,12 @@ pub async fn pause_all(app: &App, output: OutputFormat) -> Result<i32> {
 }
 
 pub async fn resume_all(app: &App, output: OutputFormat) -> Result<i32> {
+    app.warn_if_shared();
     let events = app.subscribe();
+    let interrupt = Interrupt::listen()?;
     let result = app.engine().resume_all().await;
     let start_code = report(&result, &RESUME, output)?;
-    let code = super::add::wait_for_completion(app, &result.succeeded, events).await?;
+    let code = super::add::wait_for_completion(app, &result.succeeded, events, interrupt).await?;
     Ok(if code == 0 { start_code } else { code })
 }
 
@@ -66,22 +69,12 @@ pub async fn cancel_all(args: CancelAllArgs, app: &App, output: OutputFormat) ->
     // Confirm unless --yes is specified
     if !args.yes {
         let action = if args.delete_files {
-            "cancel and DELETE FILES for"
+            "Cancel and DELETE THE FILES of"
         } else {
-            "cancel"
+            "Cancel"
         };
-        print!(
-            "Are you sure you want to {} ALL {} download(s)? [y/N] ",
-            action, total
-        );
-        io::stdout().flush()?;
-
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-
-        if !input.trim().eq_ignore_ascii_case("y") {
-            println!("Cancelled");
-            return Ok(exit_codes::SUCCESS);
+        if !crate::out::confirm(&format!("{action} ALL {total} download(s)?"))? {
+            return Ok(exit_codes::PARTIAL_FAILURE);
         }
     }
 
@@ -105,28 +98,29 @@ pub fn report(result: &BatchResult, verb: &BatchVerb, output: OutputFormat) -> R
                     })
                     .collect(),
             };
-            if output == OutputFormat::JsonPretty {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                println!("{}", serde_json::to_string(&report)?);
-            }
+            crate::out::json(&report, output)?;
         }
         OutputFormat::Table => {
             if result.succeeded.is_empty() && result.skipped.is_empty() && result.failed.is_empty()
             {
-                println!("No downloads to {}", verb.infinitive);
+                sayln!("No downloads to {}", verb.infinitive);
                 return Ok(exit_codes::SUCCESS);
             }
             for id in &result.succeeded {
-                println!("{}: {}", verb.past, id.to_gid());
+                sayln!("{}: {}", verb.past, id.to_gid());
             }
             for id in &result.skipped {
-                println!("Skipped: {}", id.to_gid());
+                sayln!("Skipped: {}", id.to_gid());
             }
             for (id, e) in &result.failed {
-                eprintln!("Failed to {} {}: {}", verb.infinitive, id.to_gid(), e);
+                print_error(&format!(
+                    "Failed to {} {}: {}",
+                    verb.infinitive,
+                    id.to_gid(),
+                    e
+                ));
             }
-            println!(
+            sayln!(
                 "{} {} download(s), {} skipped, {} failed",
                 verb.past,
                 result.succeeded.len(),

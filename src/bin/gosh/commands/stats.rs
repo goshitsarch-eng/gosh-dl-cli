@@ -30,28 +30,23 @@ pub async fn execute(app: &App, output: OutputFormat) -> Result<()> {
     };
 
     match output {
-        OutputFormat::Json => {
-            println!("{}", serde_json::to_string(&formatted)?);
-        }
-        OutputFormat::JsonPretty => {
-            println!("{}", serde_json::to_string_pretty(&formatted)?);
-        }
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&formatted, output)?,
         OutputFormat::Table => {
-            println!("Global Statistics");
-            println!("=================");
-            println!();
-            println!("Downloads:");
-            println!("  Active:   {}", stats.num_active);
-            println!("  Waiting:  {}", stats.num_waiting);
-            println!("  Stopped:  {}", stats.num_stopped);
-            println!(
+            outln!("Global Statistics");
+            outln!("=================");
+            outln!();
+            outln!("Downloads:");
+            outln!("  Active:   {}", stats.num_active);
+            outln!("  Waiting:  {}", stats.num_waiting);
+            outln!("  Stopped:  {}", stats.num_stopped);
+            outln!(
                 "  Total:    {}",
                 stats.num_active + stats.num_waiting + stats.num_stopped
             );
-            println!();
-            println!("Speed:");
-            println!("  Download: {}/s", format_speed(stats.download_speed));
-            println!("  Upload:   {}/s", format_speed(stats.upload_speed));
+            outln!();
+            outln!("Speed:");
+            outln!("  Download: {}/s", format_speed(stats.download_speed));
+            outln!("  Upload:   {}/s", format_speed(stats.upload_speed));
         }
     }
 

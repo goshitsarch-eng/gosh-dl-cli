@@ -18,6 +18,8 @@ pub enum AppEvent {
     Tick,
     /// Full resync after missed events (broadcast lagged)
     Resync,
+    /// Asked to stop by a signal; the terminal must be restored first
+    Terminate,
     /// Resize event (width, height - reserved for future use)
     Resize(u16, u16),
 }
@@ -47,6 +49,7 @@ pub struct EventHandler {
     engine_closed: bool,
     recursive_closed: bool,
     terminal_closed: bool,
+    interrupt: Option<crate::interrupt::Interrupt>,
 }
 
 impl EventHandler {
@@ -64,6 +67,7 @@ impl EventHandler {
             engine_closed: false,
             recursive_closed: false,
             terminal_closed: false,
+            interrupt: crate::interrupt::Interrupt::listen().ok(),
         }
     }
 
@@ -84,6 +88,12 @@ impl EventHandler {
     pub async fn next(&mut self) -> Result<AppEvent> {
         loop {
             tokio::select! {
+                _ = async {
+                    match &mut self.interrupt {
+                        Some(interrupt) => interrupt.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => return Ok(AppEvent::Terminate),
                 // Check for terminal events
                 result = self.terminal_reader.next(), if !self.terminal_closed => {
                     match result {

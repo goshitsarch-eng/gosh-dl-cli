@@ -29,7 +29,7 @@ impl ParsedInput {
                         .map(|i| start + i)
                         .unwrap_or(uri.len());
                     let name = &uri[start..end];
-                    urlencoding::decode(name)
+                    urlencoding::decode(&name.replace('+', " "))
                         .map(|s| s.into_owned())
                         .unwrap_or_else(|_| name.to_string())
                 } else {
@@ -82,7 +82,7 @@ pub fn parse_input(input: &str) -> Result<ParsedInput> {
     }
 
     // Check for file paths
-    let path = PathBuf::from(input);
+    let path = crate::util::expand_tilde(std::path::Path::new(input));
     if path.exists() {
         if is_metalink_name(input) {
             return Ok(ParsedInput::Metalink(path));

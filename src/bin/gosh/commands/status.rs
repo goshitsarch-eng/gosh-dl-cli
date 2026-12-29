@@ -4,6 +4,7 @@ use gosh_dl::{DownloadState, DownloadStatus};
 use crate::app::App;
 use crate::cli::{OutputFormat, StatusArgs};
 use crate::format::{format_duration, format_size};
+use crate::out::clean;
 use crate::util::{resolve_download_id, truncate_str};
 
 pub async fn execute(args: StatusArgs, app: &App, output: OutputFormat) -> Result<()> {
@@ -15,12 +16,7 @@ pub async fn execute(args: StatusArgs, app: &App, output: OutputFormat) -> Resul
         .ok_or_else(|| anyhow::anyhow!("Download not found: {}", args.id))?;
 
     match output {
-        OutputFormat::Json => {
-            println!("{}", serde_json::to_string(&status)?);
-        }
-        OutputFormat::JsonPretty => {
-            println!("{}", serde_json::to_string_pretty(&status)?);
-        }
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&status, output)?,
         OutputFormat::Table => {
             print_detailed_status(&status, args.peers, args.files);
         }
@@ -30,15 +26,15 @@ pub async fn execute(args: StatusArgs, app: &App, output: OutputFormat) -> Resul
 }
 
 fn print_detailed_status(status: &DownloadStatus, show_peers: bool, show_files: bool) {
-    println!("Download: {}", status.id.to_gid());
-    println!("Name: {}", status.metadata.name);
-    println!("Type: {:?}", status.kind);
-    println!("State: {}", format_state(&status.state));
-    println!("Priority: {:?}", status.priority);
-    println!();
+    outln!("Download: {}", status.id.to_gid());
+    outln!("Name: {}", clean(&status.metadata.name));
+    outln!("Type: {:?}", status.kind);
+    outln!("State: {}", clean(&format_state(&status.state)));
+    outln!("Priority: {:?}", status.priority);
+    outln!();
 
     // Progress section
-    println!("=== Progress ===");
+    outln!("=== Progress ===");
     let total = status
         .progress
         .total_size
@@ -47,59 +43,59 @@ fn print_detailed_status(status: &DownloadStatus, show_peers: bool, show_files: 
     let completed = format_size(status.progress.completed_size);
     let percentage = status.progress.percentage();
 
-    println!("  Total Size: {}", total);
-    println!("  Downloaded: {} ({:.1}%)", completed, percentage);
-    println!(
+    outln!("  Total Size: {}", total);
+    outln!("  Downloaded: {} ({:.1}%)", completed, percentage);
+    outln!(
         "  Download Speed: {}/s",
         format_size(status.progress.download_speed)
     );
     if status.progress.upload_speed > 0 {
-        println!(
+        outln!(
             "  Upload Speed: {}/s",
             format_size(status.progress.upload_speed)
         );
     }
 
     if let Some(eta) = status.progress.eta_seconds {
-        println!("  ETA: {}", format_duration(eta));
+        outln!("  ETA: {}", format_duration(eta));
     }
 
-    println!("  Connections: {}", status.progress.connections);
-    println!();
+    outln!("  Connections: {}", status.progress.connections);
+    outln!();
 
     // Location section
-    println!("=== Location ===");
-    println!("  Save Directory: {}", status.metadata.save_dir.display());
+    outln!("=== Location ===");
+    outln!("  Save Directory: {}", status.metadata.save_dir.display());
     if let Some(ref filename) = status.metadata.filename {
-        println!("  Filename: {}", filename);
+        outln!("  Filename: {}", clean(filename));
     }
     if let Some(ref url) = status.metadata.url {
-        println!("  URL: {}", url);
+        outln!("  URL: {}", clean(url));
     }
     if let Some(ref magnet) = status.metadata.magnet_uri {
-        println!("  Magnet: {}", truncate_str(magnet, 60));
+        outln!("  Magnet: {}", truncate_str(magnet, 60));
     }
     if let Some(ref info_hash) = status.metadata.info_hash {
-        println!("  Info Hash: {}", info_hash);
+        outln!("  Info Hash: {}", info_hash);
     }
-    println!();
+    outln!();
 
     // Torrent-specific info
     if let Some(ref torrent_info) = status.torrent_info {
-        println!("=== Torrent Info ===");
-        println!("  Pieces: {}", torrent_info.pieces_count);
-        println!("  Piece Size: {}", format_size(torrent_info.piece_length));
-        println!("  Files: {}", torrent_info.files.len());
-        println!("  Seeders: {}", status.progress.seeders);
-        println!("  Peers: {}", status.progress.peers);
+        outln!("=== Torrent Info ===");
+        outln!("  Pieces: {}", torrent_info.pieces_count);
+        outln!("  Piece Size: {}", format_size(torrent_info.piece_length));
+        outln!("  Files: {}", torrent_info.files.len());
+        outln!("  Seeders: {}", status.progress.seeders);
+        outln!("  Peers: {}", status.progress.peers);
         if torrent_info.private {
-            println!("  Private: Yes");
+            outln!("  Private: Yes");
         }
-        println!();
+        outln!();
 
         // File list
         if show_files && !torrent_info.files.is_empty() {
-            println!("=== Files ===");
+            outln!("=== Files ===");
             for file in &torrent_info.files {
                 let progress = if file.size > 0 {
                     file.completed as f64 / file.size as f64 * 100.0
@@ -107,16 +103,16 @@ fn print_detailed_status(status: &DownloadStatus, show_peers: bool, show_files: 
                     100.0
                 };
                 let selected = if file.selected { "*" } else { " " };
-                println!(
+                outln!(
                     "  [{}] {:3} {:>10} {:5.1}% {}",
                     selected,
                     file.index,
                     format_size(file.size),
                     progress,
-                    file.path.display()
+                    clean(&file.path.to_string_lossy())
                 );
             }
-            println!();
+            outln!();
         }
     }
 
@@ -124,35 +120,35 @@ fn print_detailed_status(status: &DownloadStatus, show_peers: bool, show_files: 
     if show_peers {
         if let Some(ref peers) = status.peers {
             if !peers.is_empty() {
-                println!("=== Peers ({}) ===", peers.len());
+                outln!("=== Peers ({}) ===", peers.len());
                 for peer in peers.iter().take(20) {
                     let client = peer.client.as_deref().unwrap_or("Unknown");
-                    println!(
+                    outln!(
                         "  {}:{} - {} - {}/s down, {}/s up - {:.1}%",
                         peer.ip,
                         peer.port,
-                        client,
+                        clean(client),
                         format_size(peer.download_speed),
                         format_size(peer.upload_speed),
                         peer.progress * 100.0
                     );
                 }
                 if peers.len() > 20 {
-                    println!("  ... and {} more", peers.len() - 20);
+                    outln!("  ... and {} more", peers.len() - 20);
                 }
-                println!();
+                outln!();
             }
         }
     }
 
     // Timestamps
-    println!("=== Timestamps ===");
-    println!(
+    outln!("=== Timestamps ===");
+    outln!(
         "  Created: {}",
         status.created_at.format("%Y-%m-%d %H:%M:%S")
     );
     if let Some(completed_at) = status.completed_at {
-        println!("  Completed: {}", completed_at.format("%Y-%m-%d %H:%M:%S"));
+        outln!("  Completed: {}", completed_at.format("%Y-%m-%d %H:%M:%S"));
     }
 }
 

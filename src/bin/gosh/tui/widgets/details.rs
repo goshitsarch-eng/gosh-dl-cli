@@ -261,13 +261,21 @@ fn render_summary(frame: &mut Frame, p: &mut Painter<'_>, row: &Row) {
             },
             theme.warning,
         )),
-        (_, RowState::Queued) => Some((
-            format!(
-                "\u{25f7} Waiting for a free slot (max_concurrent_downloads = {}).",
-                app.config().engine.max_concurrent_downloads
-            ),
-            theme.overlay1,
-        )),
+        (_, RowState::Queued) => {
+            let place = match row {
+                Row::Download(d) => app.queue_position(d.id),
+                Row::Mirror(_) => None,
+            };
+            let place = place.map(|n| format!(", number {n} in line"));
+            Some((
+                format!(
+                    "\u{25f7} Waiting for a free slot{} (max_concurrent_downloads = {}).",
+                    place.unwrap_or_default(),
+                    app.config().engine.max_concurrent_downloads
+                ),
+                theme.overlay1,
+            ))
+        }
         (Row::Download(d), RowState::Error) => {
             let message = match &d.state {
                 DownloadState::Error { message, .. } => message.trim_end_matches('.').to_string(),

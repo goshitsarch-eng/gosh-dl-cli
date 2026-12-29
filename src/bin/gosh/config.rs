@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use chrono::Weekday;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::util::parse_speed;
 
@@ -214,7 +215,8 @@ impl Default for GeneralConfig {
             storage_backend: StorageBackend::default(),
             file_conflict: FileConflict::default(),
             log_file: None,
-            log_level: "info".to_string(),
+            // `-v` means "info"; at the default level it must add something.
+            log_level: "warn".to_string(),
         }
     }
 }
@@ -254,7 +256,8 @@ impl Default for TuiConfig {
 }
 
 impl CliConfig {
-    /// Load configuration from file or use defaults
+    /// Load configuration from file or use defaults, exactly as written:
+    /// see [`Self::resolve_paths`] and [`Self::validate`].
     pub fn load(path: Option<&Path>) -> Result<Self> {
         let config_path = path.map(PathBuf::from).unwrap_or_else(Self::default_path);
 
@@ -279,15 +282,30 @@ impl CliConfig {
 
     /// Apply environment variable overrides (proxy)
     pub fn apply_env_overrides(&mut self) {
-        if self.engine.proxy_url.is_none() {
-            self.engine.proxy_url = std::env::var("HTTPS_PROXY")
-                .or_else(|_| std::env::var("https_proxy"))
-                .or_else(|_| std::env::var("HTTP_PROXY"))
-                .or_else(|_| std::env::var("http_proxy"))
-                .or_else(|_| std::env::var("ALL_PROXY"))
-                .or_else(|_| std::env::var("all_proxy"))
-                .ok();
-        }
+        // Setting a variable to nothing is the usual way to switch it off.
+        let set = |value: &String| !value.trim().is_empty();
+        self.engine.proxy_url = self.engine.proxy_url.take().filter(set).or_else(|| {
+            [
+                "HTTPS_PROXY",
+                "https_proxy",
+                "HTTP_PROXY",
+                "http_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+            ]
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(set))
+        });
+    }
+
+    /// Expand `~` and make the download directory absolute. It is stored
+    /// with every download, which may be resumed from another directory.
+    pub fn resolve_paths(&mut self) -> Result<()> {
+        let general = &mut self.general;
+        general.download_dir = crate::util::absolute_dir(&general.download_dir)?;
+        general.database_path = crate::util::expand_tilde(&general.database_path);
+        general.log_file = general.log_file.as_deref().map(crate::util::expand_tilde);
+        Ok(())
     }
 
     /// Validate configuration values, returning an error for invalid settings
@@ -411,23 +429,123 @@ impl CliConfig {
         }
     }
 
-    /// Save configuration to file
-    pub fn save(&self, path: Option<&Path>) -> Result<()> {
-        let config_path = path.map(PathBuf::from).unwrap_or_else(Self::default_path);
+    /// Write the settings that differ between `before` and `after` to the
+    /// file, and leave the rest of it alone, comments included.
+    ///
+    /// Saving `after` as a whole would make everything permanent that only
+    /// applies to this run (`--insecure`, `--proxy`, a proxy from the
+    /// environment), and freeze every default at its current value.
+    #[cfg(feature = "tui")]
+    pub fn save_changes(path: Option<&Path>, before: &Self, after: &Self) -> Result<()> {
+        let table = |config: &Self| toml::Table::try_from(config);
+        let (before, after) = (table(before)?, table(after)?);
+        edit_file(path, |doc| {
+            let items = toml::to_string(&after)?.parse::<DocumentMut>()?;
+            apply_changes(doc.as_table_mut(), &before, &after, items.as_table());
+            Ok(())
+        })
+    }
 
-        // Create parent directories if they don't exist
-        if let Some(parent) = config_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!("Failed to create config directory: {}", parent.display())
-            })?;
+    /// Write a single setting, taken from `config`, to the file.
+    ///
+    /// This does not need the rest of the file to make sense, so it can also
+    /// repair one that has an invalid value.
+    pub fn save_key(path: Option<&Path>, key: &str, config: &Self) -> Result<()> {
+        let items = toml::to_string(config)?.parse::<DocumentMut>()?;
+        let (section, name) = key.split_once('.').context("Invalid configuration key")?;
+        let value = items.get(section).and_then(|table| table.get(name));
+        edit_file(path, |doc| {
+            let table = doc
+                .as_table_mut()
+                .entry(section)
+                .or_insert_with(toml_edit::table)
+                .as_table_like_mut()
+                .with_context(|| format!("'{section}' is not a table in the config file"))?;
+            match value {
+                Some(value) => set_item(table, name, value),
+                None => drop(table.remove(name)),
+            }
+            Ok(())
+        })
+    }
+}
+
+fn edit_file(path: Option<&Path>, edit: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
+    let path = path.map_or_else(CliConfig::default_path, PathBuf::from);
+    let text = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        text => text.with_context(|| format!("Failed to read config file: {}", path.display()))?,
+    };
+    let mut doc = text
+        .parse::<DocumentMut>()
+        .with_context(|| format!("Failed to parse config file: {}", path.display()))?;
+    edit(&mut doc)?;
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create config directory: {}", parent.display()))?;
+    }
+    std::fs::write(&path, doc.to_string())
+        .with_context(|| format!("Failed to write config file: {}", path.display()))
+}
+
+/// Set a key, keeping a comment that follows the old value.
+fn set_item(table: &mut dyn TableLike, key: &str, item: &Item) {
+    let mut item = item.clone();
+    if let (Some(old), Some(new)) = (table.get(key).and_then(Item::as_value), item.as_value_mut()) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    match table.get_mut(key) {
+        Some(slot) => *slot = item,
+        None => drop(table.insert(key, item)),
+    }
+}
+
+#[cfg(feature = "tui")]
+fn apply_changes(
+    target: &mut dyn TableLike,
+    before: &toml::Table,
+    after: &toml::Table,
+    items: &dyn TableLike,
+) {
+    for key in before.keys().filter(|key| !after.contains_key(*key)) {
+        target.remove(key);
+    }
+    for (key, value) in after {
+        let Some(item) = items.get(key).filter(|_| before.get(key) != Some(value)) else {
+            continue;
+        };
+        if let (Some(toml::Value::Table(old)), toml::Value::Table(new)) = (before.get(key), value) {
+            if target.get(key).is_none() {
+                target.insert(key, toml_edit::table());
+            }
+            if let (Some(target), Some(item)) = (
+                target.get_mut(key).and_then(Item::as_table_like_mut),
+                item.as_table_like(),
+            ) {
+                apply_changes(target, old, new, item);
+                continue;
+            }
         }
-
-        let contents = toml::to_string_pretty(self).context("Failed to serialize configuration")?;
-
-        std::fs::write(&config_path, contents)
-            .with_context(|| format!("Failed to write config file: {}", config_path.display()))?;
-
-        Ok(())
+        // Rules switched on or off in place keep their comments.
+        if let (Some(toml::Value::Array(old)), toml::Value::Array(new)) = (before.get(key), value) {
+            if let (Some(target), Some(item)) = (
+                target.get_mut(key).and_then(Item::as_array_of_tables_mut),
+                item.as_array_of_tables(),
+            ) {
+                if old.len() == new.len() && old.len() == target.len() {
+                    for (((target, old), new), item) in
+                        target.iter_mut().zip(old).zip(new).zip(item)
+                    {
+                        if let (Some(old), Some(new)) = (old.as_table(), new.as_table()) {
+                            apply_changes(target, old, new, item);
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        set_item(target, key, item);
     }
 }
 
@@ -461,5 +579,104 @@ fn parse_schedule_days(s: &str) -> Vec<Weekday> {
                 }
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "tui")]
+    const FILE: &str = r#"# my settings
+[engine] # tuned
+max_peers = 10   # slow router
+
+[[schedule.rules]]
+# office hours
+start_hour = 9
+end_hour = 17
+days = "weekdays"
+download_limit = "2M"
+"#;
+
+    #[cfg(feature = "tui")]
+    fn file() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, FILE).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    #[cfg(feature = "tui")]
+    fn saving_writes_only_what_changed() {
+        let (_dir, path) = file();
+        let mut before = CliConfig::load(Some(&path)).unwrap();
+        // This run only: from the command line and the environment
+        before.engine.accept_invalid_certs = true;
+        before.engine.proxy_url = Some("http://user:secret@proxy:8080".into());
+        let mut after = before.clone();
+        after.engine.max_peers = 20;
+        after.tui.theme = "light".into();
+        after.schedule.rules[0].enabled = false;
+        CliConfig::save_changes(Some(&path), &before, &after).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            FILE.replace("max_peers = 10 ", "max_peers = 20 ").replace(
+                "download_limit = \"2M\"\n",
+                "download_limit = \"2M\"\nenabled = false\n"
+            ) + "\n[tui]\ntheme = \"light\"\n"
+        );
+
+        // Clearing an optional value removes its line.
+        let mut limited = after.clone();
+        limited.engine.global_download_limit = Some(5);
+        CliConfig::save_changes(Some(&path), &after, &limited).unwrap();
+        assert_eq!(
+            CliConfig::load(Some(&path))
+                .unwrap()
+                .engine
+                .global_download_limit,
+            Some(5)
+        );
+        CliConfig::save_changes(Some(&path), &limited, &after).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+        // Saving nothing changes nothing.
+        CliConfig::save_changes(Some(&path), &after, &after).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    #[cfg(feature = "tui")]
+    fn a_changed_number_of_rules_replaces_the_list() {
+        let (_dir, path) = file();
+        let before = CliConfig::load(Some(&path)).unwrap();
+        let mut after = before.clone();
+        after.schedule.rules.push(after.schedule.rules[0].clone());
+        after.schedule.rules[1].days = "sat".into();
+        CliConfig::save_changes(Some(&path), &before, &after).unwrap();
+        let saved = CliConfig::load(Some(&path)).unwrap();
+        assert_eq!(saved.schedule.rules.len(), 2);
+        assert_eq!(saved.schedule.rules[1].days, "sat");
+        assert_eq!(saved.engine.max_peers, 10);
+    }
+
+    #[test]
+    fn paths_are_resolved_without_touching_absolute_ones() {
+        let home = dirs::home_dir().unwrap();
+        let mut config = CliConfig::default();
+        config.general.download_dir = "~/Downloads".into();
+        config.general.database_path = "~/gosh.db".into();
+        config.general.log_file = Some("~/gosh.log".into());
+        config.resolve_paths().unwrap();
+        assert_eq!(config.general.download_dir, home.join("Downloads"));
+        assert_eq!(config.general.database_path, home.join("gosh.db"));
+        assert_eq!(config.general.log_file, Some(home.join("gosh.log")));
+        let resolved = config.general.download_dir.clone();
+        config.resolve_paths().unwrap();
+        assert_eq!(config.general.download_dir, resolved);
     }
 }

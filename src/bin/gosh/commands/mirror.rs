@@ -6,20 +6,23 @@
 
 use anyhow::{bail, Result};
 use gosh_dl::{
-    DownloadEvent, DownloadId, DownloadOptions, RecursiveJob, RecursiveJobState,
+    DownloadEvent, DownloadId, DownloadOptions, DownloadState, RecursiveJob, RecursiveJobState,
     RecursiveJobStatus, RecursiveOptions,
 };
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Write};
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::app::App;
 use crate::cli::{MirrorAction, MirrorArgs, OutputFormat};
 use crate::format::{format_size, print_error, print_warning};
+use crate::interrupt::Interrupt;
+use crate::monitor::{bars, style};
+use crate::out::clean;
 use crate::util::{
-    exit_codes, parse_speed, resolve_mirror_job_id, truncate_str, validate_max_connections,
+    absolute_dir, exit_codes, parse_headers, parse_speed, resolve_mirror_job_id, truncate_str,
+    validate_max_connections,
 };
 
 /// Maximum number of per-file progress bars shown at once.
@@ -53,6 +56,7 @@ fn build_recursive_options(args: &MirrorArgs) -> RecursiveOptions {
     RecursiveOptions {
         max_depth: args.depth.unwrap_or(defaults.max_depth),
         same_host_only: !args.span_hosts,
+        share_headers_across_hosts: args.share_headers,
         allowed_prefix: args.prefix.clone(),
         include_patterns: args.include.clone(),
         exclude_patterns: args.exclude.clone(),
@@ -66,43 +70,16 @@ fn build_recursive_options(args: &MirrorArgs) -> RecursiveOptions {
 }
 
 fn build_download_options(args: &MirrorArgs) -> Result<DownloadOptions> {
-    let mut options = DownloadOptions::default();
-
-    if let Some(ref dir) = args.dir {
-        options.save_dir = Some(dir.clone());
-    }
-
-    if let Some(ref ua) = args.user_agent {
-        options.user_agent = Some(ua.clone());
-    }
-
-    if let Some(ref referer) = args.referer {
-        options.referer = Some(referer.clone());
-    }
-
-    for header in &args.headers {
-        if let Some((name, value)) = header.split_once(':') {
-            options
-                .headers
-                .push((name.trim().to_string(), value.trim().to_string()));
-        } else {
-            bail!("Invalid header format '{}'. Expected 'Name: Value'", header);
-        }
-    }
-
-    if !args.cookies.is_empty() {
-        options.cookies = Some(args.cookies.clone());
-    }
-
-    if let Some(max_conn) = validate_max_connections(args.max_connections)? {
-        options.max_connections = Some(max_conn);
-    }
-
-    if let Some(ref speed) = args.max_speed {
-        options.max_download_speed = Some(parse_speed(speed)?);
-    }
-
-    Ok(options)
+    Ok(DownloadOptions {
+        save_dir: args.dir.as_deref().map(absolute_dir).transpose()?,
+        user_agent: args.user_agent.clone(),
+        referer: args.referer.clone(),
+        headers: parse_headers(&args.headers)?,
+        cookies: (!args.cookies.is_empty()).then(|| args.cookies.clone()),
+        max_connections: validate_max_connections(args.max_connections)?,
+        max_download_speed: args.max_speed.as_deref().map(parse_speed).transpose()?,
+        ..Default::default()
+    })
 }
 
 /// A recursive job is finished once no child can still make progress.
@@ -145,7 +122,7 @@ async fn run_mirror(app: &App, url: &str, args: &MirrorArgs, output: OutputForma
 
     // Dry run: discover and list, never download
     if args.dry_run {
-        eprintln!("Discovering files under {url} ...");
+        noteln!("Discovering files under {url} ...");
         let manifest = app
             .engine()
             .discover_http_recursive(url, &options, &recursive)
@@ -157,7 +134,7 @@ async fn run_mirror(app: &App, url: &str, args: &MirrorArgs, output: OutputForma
     let mut job_events = app.engine().subscribe_recursive_jobs();
     let mut dl_events = app.subscribe();
 
-    eprintln!("Discovering files under {url} ...");
+    noteln!("Discovering files under {url} ...");
     let job = app
         .engine()
         .add_http_recursive(url, options, recursive)
@@ -176,17 +153,25 @@ async fn run_mirror(app: &App, url: &str, args: &MirrorArgs, output: OutputForma
         .map(|j| j.id);
 
     if args.detach {
-        eprintln!("Saved mirror paused; no background process is running. Resume in the TUI or run: gosh resume {}",
+        noteln!("Saved mirror paused; no background process is running. Resume in the TUI or run: gosh resume {}",
             job.child_ids.iter().map(|id| id.to_gid()).collect::<Vec<_>>().join(" "));
         print_job_result(app, &job, tracked_id, output)?;
         return Ok(exit_codes::SUCCESS);
     }
 
     if output == OutputFormat::Table {
-        println!("Mirroring {} file(s)", job.child_ids.len());
+        sayln!("Mirroring {} file(s)", job.child_ids.len());
     }
-    let code =
-        run_mirror_foreground(app, &job, tracked_id, &mut job_events, &mut dl_events).await?;
+    let interrupt = Interrupt::listen()?;
+    let code = run_mirror_foreground(
+        app,
+        &job,
+        tracked_id,
+        &mut job_events,
+        &mut dl_events,
+        interrupt,
+    )
+    .await?;
     print_job_result(app, &job, tracked_id, output)?;
     Ok(code)
 }
@@ -200,11 +185,10 @@ fn print_job_result(
     let status = app.engine().recursive_job_status(job);
     let result = serde_json::json!({"id": id, "root_url": job.root_url, "child_ids": job.child_ids, "status": status});
     match output {
-        OutputFormat::Json => println!("{}", serde_json::to_string(&result)?),
-        OutputFormat::JsonPretty => println!("{}", serde_json::to_string_pretty(&result)?),
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&result, output)?,
         OutputFormat::Table => {
             if let Some(id) = id {
-                println!(
+                sayln!(
                     "Mirror job {}: {}",
                     &id.simple().to_string()[..8],
                     format_job_state(status.state)
@@ -217,17 +201,16 @@ fn print_job_result(
 
 fn print_manifest(manifest: &gosh_dl::RecursiveManifest, output: OutputFormat) -> Result<i32> {
     match output {
-        OutputFormat::Json => println!("{}", serde_json::to_string(manifest)?),
-        OutputFormat::JsonPretty => println!("{}", serde_json::to_string_pretty(manifest)?),
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&manifest, output)?,
         OutputFormat::Table => {
             if manifest.entries.is_empty() {
-                println!(
+                outln!(
                     "No downloadable files discovered under {}",
                     manifest.root_url
                 );
                 return Ok(exit_codes::SUCCESS);
             }
-            println!("{:<10} PATH", "SIZE");
+            outln!("{:<10} PATH", "SIZE");
             let mut known_total: u64 = 0;
             let mut unknown = 0usize;
             for entry in &manifest.entries {
@@ -241,17 +224,19 @@ fn print_manifest(manifest: &gosh_dl::RecursiveManifest, output: OutputFormat) -
                         "?".to_string()
                     }
                 };
-                println!("{:<10} {}", size, entry.relative_path.display());
+                let path = entry.relative_path.to_string_lossy();
+                outln!("{:<10} {}", size, clean(&path));
             }
-            print!(
-                "\n{} file(s), {} total",
+            let unknown = match unknown {
+                0 => String::new(),
+                n => format!(" (+{n} of unknown size)"),
+            };
+            outln!();
+            outln!(
+                "{} file(s), {} total{unknown}",
                 manifest.entries.len(),
                 format_size(known_total)
             );
-            if unknown > 0 {
-                print!(" (+{unknown} of unknown size)");
-            }
-            println!();
         }
     }
     Ok(exit_codes::SUCCESS)
@@ -263,23 +248,19 @@ async fn run_mirror_foreground(
     tracked_id: Option<uuid::Uuid>,
     job_events: &mut tokio::sync::broadcast::Receiver<gosh_dl::RecursiveJobEvent>,
     dl_events: &mut tokio::sync::broadcast::Receiver<DownloadEvent>,
+    mut interrupt: Interrupt,
 ) -> Result<i32> {
     let child_ids: HashSet<DownloadId> = job.child_ids.iter().copied().collect();
 
-    let multi = MultiProgress::new();
+    let multi = bars();
     let total_bar = multi.add(ProgressBar::new(child_ids.len() as u64));
-    total_bar.set_style(
-        ProgressStyle::with_template(
-            "{spinner:.green} total [{bar:30.cyan/blue}] {pos}/{len} files {msg}",
-        )?
-        .progress_chars("=> "),
-    );
+    total_bar.set_style(style(
+        "{spinner:.green} total [{bar:30.cyan/blue}] {pos}/{len} files {msg}",
+    )?);
     total_bar.enable_steady_tick(Duration::from_millis(100));
 
-    let file_style = ProgressStyle::with_template(
-        "  {msg:<32} [{bar:20.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec})",
-    )?
-    .progress_chars("=> ");
+    let file_style =
+        style("  {msg:<32} [{bar:20.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec})")?;
 
     let mut file_bars: HashMap<DownloadId, ProgressBar> = HashMap::new();
     let mut poll = tokio::time::interval(Duration::from_secs(2));
@@ -297,12 +278,17 @@ async fn run_mirror_foreground(
 
     let final_status = loop {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
+            code = interrupt.recv() => {
+                interrupt.exit_on_next();
                 total_bar.abandon_with_message("Interrupted".to_string());
                 for pb in file_bars.values() {
                     pb.abandon();
                 }
-                        return Ok(exit_codes::INTERRUPTED);
+                // Shutting the engine down pauses and saves the files.
+                if app.config.general.storage_backend != crate::config::StorageBackend::None {
+                    noteln!("Interrupted; the mirror is saved. To continue: gosh resume all");
+                }
+                return Ok(code);
             }
             ev = job_events.recv() => match ev {
                 Ok(gosh_dl::RecursiveJobEvent::Updated { job: j, status })
@@ -378,8 +364,33 @@ async fn run_mirror_foreground(
         pb.finish_and_clear();
     }
     total_bar.finish();
+    print_failures(app, job);
 
     Ok(final_exit_code(&final_status))
+}
+
+/// Name the files that failed and why; the bars only show it in passing.
+fn print_failures(app: &App, job: &RecursiveJob) {
+    const SHOWN: usize = 20;
+    let failures: Vec<_> = job
+        .child_ids
+        .iter()
+        .filter_map(|id| app.engine().status(*id))
+        .filter_map(|status| match status.state {
+            DownloadState::Error { message, .. } => Some((status.metadata, message)),
+            _ => None,
+        })
+        .collect();
+    for (meta, message) in failures.iter().take(SHOWN) {
+        let name = meta.url.as_ref().unwrap_or(&meta.name);
+        print_error(&format!("{name}: {message}"));
+    }
+    if failures.len() > SHOWN {
+        print_error(&format!(
+            "... and {} more; see gosh list --state error",
+            failures.len() - SHOWN
+        ));
+    }
 }
 
 fn list_jobs(app: &App, output: OutputFormat) -> Result<i32> {
@@ -399,24 +410,24 @@ fn list_jobs(app: &App, output: OutputFormat) -> Result<i32> {
                     })
                 })
                 .collect();
-            if output == OutputFormat::JsonPretty {
-                println!("{}", serde_json::to_string_pretty(&entries)?);
-            } else {
-                println!("{}", serde_json::to_string(&entries)?);
-            }
+            crate::out::json(&entries, output)?;
         }
         OutputFormat::Table => {
             if jobs.is_empty() {
-                println!("No mirror jobs");
+                outln!("No mirror jobs");
                 return Ok(exit_codes::SUCCESS);
             }
-            println!(
+            outln!(
                 "{:<10} {:<11} {:>9} {:>10}  {:<20} URL",
-                "ID", "STATE", "FILES", "SIZE", "CREATED"
+                "ID",
+                "STATE",
+                "FILES",
+                "SIZE",
+                "CREATED"
             );
             for j in &jobs {
                 let status = app.engine().recursive_job_status(&j.as_job());
-                println!(
+                outln!(
                     "{:<10} {:<11} {:>4}/{:<4} {:>10}  {:<20} {}",
                     &j.id.simple().to_string()[..8],
                     format_job_state(status.state),
@@ -441,18 +452,17 @@ fn job_status(app: &App, id_str: &str, output: OutputFormat) -> Result<i32> {
     let status = app.engine().recursive_job_status(&job.as_job());
 
     match output {
-        OutputFormat::Json => println!("{}", serde_json::to_string(&status)?),
-        OutputFormat::JsonPretty => println!("{}", serde_json::to_string_pretty(&status)?),
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&status, output)?,
         OutputFormat::Table => {
             let p = &status.progress;
-            println!("Mirror job:  {}", job.id);
-            println!("URL:         {}", job.root_url);
-            println!(
+            outln!("Mirror job:  {}", job.id);
+            outln!("URL:         {}", clean(&job.root_url));
+            outln!(
                 "Created:     {}",
                 job.created_at.format("%Y-%m-%d %H:%M:%S")
             );
-            println!("State:       {}", format_job_state(status.state));
-            println!(
+            outln!("State:       {}", format_job_state(status.state));
+            outln!(
                 "Files:       {}/{} completed ({} active, {} queued, {} paused, {} failed{})",
                 p.completed_children,
                 p.total_children,
@@ -467,12 +477,12 @@ fn job_status(app: &App, id_str: &str, output: OutputFormat) -> Result<i32> {
                 }
             );
             match p.total_size {
-                Some(total) => println!(
+                Some(total) => outln!(
                     "Size:        {} / {}",
                     format_size(p.completed_size),
                     format_size(total)
                 ),
-                None => println!("Size:        {}", format_size(p.completed_size)),
+                None => outln!("Size:        {}", format_size(p.completed_size)),
             }
         }
     }
@@ -493,36 +503,29 @@ async fn cancel_job(
         .ok_or_else(|| anyhow::anyhow!("Mirror job not found: {}", id_str))?;
 
     if !yes {
-        let verb = if remove { "remove" } else { "cancel" };
-        let action = if delete_files {
-            format!("{verb} and DELETE FILES for")
+        let verb = if remove { "Remove" } else { "Cancel" };
+        let files = if delete_files {
+            " and DELETE THE FILES of"
         } else {
-            verb.to_string()
+            ""
         };
-        print!(
-            "Are you sure you want to {} mirror job {} ({} file(s) from {})? [y/N] ",
-            action,
+        let question = format!(
+            "{verb}{files} mirror job {} ({} file(s) from {})?",
             &id.simple().to_string()[..8],
             job.child_ids.len(),
             truncate_str(&job.root_url, 50)
         );
-        io::stdout().flush()?;
-
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-
-        if !input.trim().eq_ignore_ascii_case("y") {
-            println!("Cancelled");
-            return Ok(exit_codes::SUCCESS);
+        if !crate::out::confirm(&question)? {
+            return Ok(exit_codes::PARTIAL_FAILURE);
         }
     }
 
     if remove {
         app.engine().remove_recursive_job(id, delete_files).await?;
-        println!("Removed mirror job {}", &id.simple().to_string()[..8]);
+        sayln!("Removed mirror job {}", &id.simple().to_string()[..8]);
     } else {
         app.engine().cancel_recursive_job(id, delete_files).await?;
-        println!("Cancelled mirror job {}", &id.simple().to_string()[..8]);
+        sayln!("Cancelled mirror job {}", &id.simple().to_string()[..8]);
     }
     Ok(exit_codes::SUCCESS)
 }

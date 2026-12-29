@@ -448,6 +448,58 @@ async fn settings_save_custom_path_and_keep_draft_on_failure() {
 }
 
 #[tokio::test]
+async fn saving_settings_does_not_make_this_runs_options_permanent() {
+    // As if started with `gosh --insecure --no-pex` and HTTPS_PROXY set
+    let (mut app, dir) = app_with(|config| {
+        config.engine.accept_invalid_certs = true;
+        config.engine.enable_pex = false;
+        config.engine.proxy_url = Some("http://user:secret@127.0.0.1:9".into());
+    })
+    .await;
+    let path = dir.path().join("custom.toml");
+    std::fs::write(&path, "# mine\n[tui]\ntheme = \"dark\" # for now\n").unwrap();
+    key(&mut app, KeyCode::Char('S')).await;
+    if let Some(DialogState::Settings { draft, dirty, .. }) = &mut app.dialog {
+        draft.tui.theme = "light".into();
+        *dirty = true;
+    }
+    key(&mut app, KeyCode::Esc).await;
+    assert!(app.dialog.is_none());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "# mine\n[tui]\ntheme = \"light\" # for now\n"
+    );
+    assert!(app.config.engine.accept_invalid_certs, "still set for now");
+    app.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_waiting_download_shows_its_place_in_line() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (mut app, _dir) = app_with(|config| config.engine.max_concurrent_downloads = 1).await;
+    let mut ids = Vec::new();
+    // Nobody answers, so the first one keeps the only slot.
+    for name in ["a", "b", "c"] {
+        let url = format!("{base}/{name}");
+        let options = gosh_dl::DownloadOptions::default();
+        ids.push(app.engine.add_http(&url, options).await.unwrap());
+    }
+    tick_until(&mut app, "two waiting downloads", |app| {
+        app.queue_position(ids[1]) == Some(1) && app.queue_position(ids[2]) == Some(2)
+    })
+    .await;
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| matches!(row, Row::Download(d) if d.id == ids[2]))
+        .unwrap();
+    let screen = render(&mut app, 200, 50);
+    assert!(screen.contains("number 2 in line"), "{screen}");
+    app.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn settings_are_edited_with_the_keyboard() {
     let (mut app, _dir) = app().await;
     key(&mut app, KeyCode::Char('S')).await;

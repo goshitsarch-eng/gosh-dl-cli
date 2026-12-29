@@ -6,16 +6,21 @@ use crate::util::truncate_str;
 
 pub fn print_download_table(downloads: &[DownloadStatus]) {
     if downloads.is_empty() {
-        println!("No downloads");
+        outln!("No downloads");
         return;
     }
 
     // Header
-    println!(
+    outln!(
         "{:<16} {:<35} {:>8} {:>12} {:>10} {:<12}",
-        "ID", "Name", "Progress", "Speed", "ETA", "State"
+        "ID",
+        "Name",
+        "Progress",
+        "Speed",
+        "ETA",
+        "State"
     );
-    println!("{}", "─".repeat(95));
+    outln!("{}", "─".repeat(95));
 
     // Rows
     for dl in downloads {
@@ -29,7 +34,7 @@ pub fn print_download_table(downloads: &[DownloadStatus]) {
         let state = format_state(&dl.state);
         let name = truncate_str(&dl.metadata.name, 35);
 
-        println!(
+        outln!(
             "{:<16} {:<35} {:>7.1}% {:>10}/s {:>10} {:<12}",
             dl.id.to_gid(),
             name,
@@ -46,11 +51,11 @@ pub fn print_add_results(results: &[AddResult]) {
         return;
     }
 
-    println!("{:<16} {:<10} Input", "ID", "Type");
-    println!("{}", "─".repeat(70));
+    sayln!("{:<16} {:<10} Input", "ID", "Type");
+    sayln!("{}", "─".repeat(70));
 
     for result in results {
-        println!(
+        sayln!(
             "{:<16} {:<10} {}",
             result.id,
             result.kind,
@@ -58,6 +63,12 @@ pub fn print_add_results(results: &[AddResult]) {
         );
     }
 
-    println!();
-    println!("Added {} download(s)", results.len());
+    let existing = results.iter().filter(|r| r.existing).count();
+    sayln!();
+    if existing < results.len() {
+        sayln!("Added {} download(s)", results.len() - existing);
+    }
+    if existing > 0 {
+        sayln!("{existing} download(s) already saved");
+    }
 }

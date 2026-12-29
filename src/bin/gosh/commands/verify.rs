@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::app::App;
 use crate::cli::{OutputFormat, VerifyArgs};
+use crate::interrupt::Interrupt;
 use crate::util::{exit_codes, resolve_download_id};
 
 #[derive(Serialize)]
@@ -36,18 +37,17 @@ fn print_report(
         repair_started,
     };
     match output {
-        OutputFormat::Json => println!("{}", serde_json::to_string(&json)?),
-        OutputFormat::JsonPretty => println!("{}", serde_json::to_string_pretty(&json)?),
+        OutputFormat::Json | OutputFormat::JsonPretty => crate::out::json(&json, output)?,
         OutputFormat::Table => {
-            println!("Download: {} ({})", name, id.to_gid());
-            println!(
+            outln!("Download: {} ({})", crate::out::clean(name), id.to_gid());
+            outln!(
                 "Result:   {}",
                 if report.valid { "valid" } else { "NOT valid" }
             );
             if report.bad_pieces > 0 {
-                println!("Bad:      {} piece(s)", report.bad_pieces);
+                outln!("Bad:      {} piece(s)", report.bad_pieces);
             }
-            println!("Detail:   {}", report.detail);
+            outln!("Detail:   {}", report.detail);
         }
     }
     Ok(())
@@ -76,6 +76,7 @@ pub async fn verify(args: VerifyArgs, app: &App, output: OutputFormat) -> Result
 /// returned right away would shut the engine down before a single byte was
 /// fetched, so this waits for the download like `gosh resume` does.
 pub async fn repair(args: VerifyArgs, app: &App, output: OutputFormat) -> Result<i32> {
+    app.warn_if_shared();
     let id = resolve_download_id(&args.id, app.engine())?;
     let name = app
         .engine()
@@ -84,14 +85,13 @@ pub async fn repair(args: VerifyArgs, app: &App, output: OutputFormat) -> Result
         .unwrap_or_default();
     // Subscribe first so a fast re-download cannot finish unnoticed.
     let events = app.subscribe();
+    let interrupt = Interrupt::listen()?;
     let report = app.engine().repair(id).await?;
     let started = !report.valid;
     print_report(output, id, &name, &report, Some(started))?;
     if !started {
         return Ok(exit_codes::SUCCESS);
     }
-    if output == OutputFormat::Table {
-        eprintln!("Repairing: downloading the missing or corrupt data again...");
-    }
-    super::add::wait_for_completion(app, &[id], events).await
+    noteln!("Repairing: downloading the missing or corrupt data again...");
+    super::add::wait_for_completion(app, &[id], events, interrupt).await
 }
