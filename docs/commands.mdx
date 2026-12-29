@@ -1,0 +1,68 @@
+---
+title: Commands
+description: Every command and option
+---
+
+`gosh <command> --help` shows the options of a command.
+
+| Command | What it does |
+| --- | --- |
+| `gosh` | Open the [interface](/interface) |
+| `gosh <URL>...` | Download now |
+| `gosh add <URL>...` | Save for later; `--wait` downloads now |
+| `gosh list` | Show the saved downloads |
+| `gosh status <ID>` | Show one download in detail |
+| `gosh resume <ID>...` | Continue downloads and wait for them; also `resume all` |
+| `gosh pause <ID>...` | Pause downloads; also `pause all` |
+| `gosh cancel <ID>...` | Remove downloads; also `cancel all` |
+| `gosh pause-all`, `resume-all`, `cancel-all` | The same for every download |
+| `gosh limit <ID>` | Set the speed limits of a download |
+| `gosh priority <ID> <LEVEL>` | `low`, `normal`, `high`, or `critical` |
+| `gosh verify <ID>` | Check the data on disk |
+| `gosh repair <ID>` | Check it and download damaged parts again |
+| `gosh mirror <URL>` | [Mirror](/mirroring) a directory listing |
+| `gosh stats` | Show the totals |
+| `gosh info <FILE>` | Show what a torrent file contains |
+| `gosh config <ACTION>` | [Show or change settings](/configuration) |
+| `gosh completions <SHELL>` | Print a completion script |
+
+## Options for every command
+
+| Option | Meaning |
+| --- | --- |
+| `-c, --config <PATH>` | Use another config file (or set `GOSH_CONFIG`) |
+| `-v, --verbose` | More log output; repeat for even more |
+| `-q, --quiet` | Only errors and requested data |
+| `--output <FORMAT>` | `table`, `json`, or `json-pretty` |
+| `--color <WHEN>` | `auto`, `always`, or `never` |
+| `--proxy <URL>` | Proxy for HTTP requests |
+| `--max-retries <N>` | Retries after a failed attempt |
+| `--on-conflict <POLICY>` | `overwrite`, `rename`, or `fail` |
+
+## Options for downloads
+
+For `gosh <URL>` and `gosh add`:
+
+| Option | Meaning |
+| --- | --- |
+| `-d, --dir <PATH>` | Directory to save to |
+| `-o, --out <NAME>` | File name (one HTTP download) |
+| `--content-disposition` | Use the name the server suggests |
+| `-x, --max-connections <N>` | Connections per download |
+| `--max-speed <SPEED>` | Limit, such as `500K` or `1.5M` |
+| `-H, --header <HEADER>` | Extra header, `Name: Value`; repeatable |
+| `--user-agent`, `--referer`, `--cookie` | The matching request headers |
+| `--checksum <HASH>` | `md5:...` or `sha256:...` (one HTTP download) |
+| `--alt-url <URL>` | Another source for the same file; repeatable |
+| `--select-files <N,N>` | Files of a torrent, numbered from 0 |
+| `--sequential` | Download a torrent in order |
+| `--seed-ratio <RATIO>` | When to stop seeding |
+
+Only for `gosh <URL>`: `--no-dht`, `--no-pex`, `--no-lpd`, and `--max-peers`.
+
+`gosh list` takes `-s, --state <STATE>` (`active`, `waiting`, `paused`,
+`completed`, or `error`) and `--ids-only`. `gosh status` takes `--files` and
+`--peers` for torrents. `gosh limit` takes `--down <SPEED>` and `--up <SPEED>`.
+
+Only for `gosh add`: `-w, --wait`, `-p, --priority <LEVEL>`, and
+`-i, --input-file <FILE>`.

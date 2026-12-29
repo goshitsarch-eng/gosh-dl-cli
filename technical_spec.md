@@ -1,6 +1,6 @@
 # gosh-dl-cli technical specification
 
-Current CLI: **0.7.0**, using the published **gosh-dl 0.7.0** engine and
+Current CLI: **0.8.0**, using the published **gosh-dl 0.8.0** engine and
 requiring **Rust 1.89+**.
 
 The CLI owns an in-process engine (`src/bin/gosh/app.rs`). Configuration and
@@ -10,18 +10,22 @@ There is no daemon or communication between separate CLI processes.
 
 | Operation | Current lifecycle |
 | --- | --- |
-| Direct URL / `add --wait` | Wait for completion; propagate failures; Ctrl+C pauses for resume. |
+| Direct URL / `add --wait` | Wait for completion; name every failure on stderr; Ctrl+C or SIGTERM pauses for resume; the same command continues a saved download. |
 | `add` without `--wait` | Persist paused downloads for a later invocation. |
 | `resume` / `resume-all` | Recreate workers from persisted state and wait in the foreground. |
 | `verify` | Check the data on disk; exit 0 when valid, 1 when not. |
 | `repair` | Verify, then wait in the foreground while bad data is fetched again. |
 | `mirror` | Discover, download, and monitor the recursive job. |
 | `mirror --enqueue` / `--detach` | Save paused children and job metadata; no background worker. |
-| JSON output | Mirror results, verify reports and batch outcomes are structured; diagnostics use stderr. |
+| `limit` | Change and save a download's own speed limits. |
+| JSON output | Every command that shows or changes downloads, plus `stats` and `info`; diagnostics, questions and progress use stderr. |
 
-Use one process per storage location. The engine handles HTTP and torrent
+Use one process per storage location. Each process that opens the storage takes
+an advisory lock on `<database_path>.lock`. If another one has it, commands that
+start saved downloads warn, and a repeated command does not continue a saved
+download, which might be running there. The engine handles HTTP and torrent
 protocol details; its current specification is maintained in the
-[engine repository](https://github.com/goshitsarch-eng/gosh-dl/blob/v0.7.0/technical_spec.md).
+[engine repository](https://github.com/goshitsarch-eng/gosh-dl/blob/v0.8.0/technical_spec.md).
 See [README.md](README.md) for command/configuration details and
 [ROLLOUT.md](ROLLOUT.md) for validation and remaining limitations.
 
@@ -31,9 +35,12 @@ See [README.md](README.md) for command/configuration details and
 src/bin/gosh/
 ├── main.rs            # Argument routing: direct mode, subcommands, TUI
 ├── cli.rs             # clap definitions
-├── app.rs             # Engine construction from the configuration
-├── config.rs          # TOML configuration, validation, engine mapping
-├── direct.rs          # `gosh URL...` with progress bars
+├── app.rs             # Engine construction, storage lock
+├── config.rs          # TOML configuration, validation, in-place edits, engine mapping
+├── direct.rs          # `gosh URL...`: `add --wait` with its own options
+├── monitor.rs         # Waits for downloads: progress bars, failures, exit code
+├── interrupt.rs       # Ctrl+C and SIGTERM
+├── out.rs             # stdout / stderr, `--quiet`, JSON, questions, escaping
 ├── format.rs          # Sizes, speeds, durations, state and error labels
 ├── util.rs            # ID resolution, input submission, value parsers
 ├── input/             # URL / magnet / torrent / Metalink detection
@@ -48,6 +55,12 @@ src/bin/gosh/
     ├── ui.rs          # Wide / compact / minimal layouts
     └── widgets/       # Pure drawing: list, details, graph, log, dialogs
 ```
+
+Nothing prints directly. `outln!` writes requested data to stdout, `sayln!`
+confirmations and `noteln!` notices to stderr, the last two silenced by
+`--quiet`. Text from servers and torrents passes through `out::clean`, which
+replaces control characters and bidirectional marks. A closed pipe ends the
+output quietly.
 
 Input from every mode goes through `util::submit_input`, which maps a parsed
 input (HTTP, magnet, torrent file, Metalink) to engine calls, so the three

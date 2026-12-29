@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+The gosh-dl 0.8.0 engine, and an audit of what `gosh` does when it is
+interrupted, scripted, misconfigured, or given hostile names. The new tests are
+in `tests/robustness.rs` and next to the code they cover.
+
+### Upgrading
+- Running a command again after an interruption continues the saved download.
+  0.7.0 started a second one next to it.
+- `cancel`, `cancel-all`, `mirror cancel` and `mirror remove` exit with 1 when
+  the question is not answered with yes. They used to exit with 0. The question
+  is on stderr now.
+- `gosh add` reports an input that is refused, such as a damaged torrent file,
+  and saves the others (exit code 1; 2 if none could be saved).
+- `--checksum` with several downloads, and `--checksum` or `-o` with a torrent or
+  Metalink file, are errors. They had no effect or made good downloads fail.
+- `--span-hosts` no longer sends your headers, cookies, referer and URL
+  credentials to other hosts. `--share-headers` restores that.
+- The default log level is `warn`, so that `-v` (info) adds something. `-q` also
+  hides notices and confirmations. Color is only used on a terminal.
+- `gosh config path` prints just the path on stdout.
+- `gosh pause` and `gosh cancel` report like `pause-all` and `cancel-all`.
+- SIGTERM exits with 143 after saving; it used to end the process on the spot.
+- A torrent that is already saved for the same directory is not added again.
+- Config files written by 0.7.0 contain all of its defaults, including its
+  `user_agent` and `log_level`. Delete the lines you never changed.
+
+### Security
+- The recursive mirror fixes of the engine: a redirect out of the mirrored site
+  is refused before your headers are sent, and other hosts no longer get them.
+- HTTP(S) trackers and web seeds use the configured proxy. 0.7.0 contacted them
+  directly.
+- File names, URLs and error messages from servers and torrents could contain
+  terminal control sequences, and hide a file's extension with bidirectional
+  marks. They are replaced in all output.
+- An empty ID matched the only saved download, so that
+  `gosh cancel "$UNSET" -y --delete` deleted it.
+- Saving any setting in the TUI wrote this run's `--insecure`, `--proxy` and
+  proxy variables, passwords included, into the config file for good.
+- `Cargo.lock` moves `serde_json`, `serde_bencode` and `curve25519-dalek` to
+  versions without known vulnerabilities, and replaces five yanked versions.
+
+### Added
+- `gosh limit <ID> --down <SPEED> --up <SPEED>`.
+- `--content-disposition` saves under the name the server suggests.
+- `--share-headers` for `gosh mirror --span-hosts`.
+- SIGTERM saves unfinished work, and the TUI restores the terminal first. A
+  second Ctrl+C exits at once.
+- JSON output for `pause`, `cancel` and `priority`, which ignored `--output`.
+- A warning when another `gosh` process uses the same storage, and when the file
+  given with `--config` does not exist.
+- The TUI shows a waiting download's place in the queue.
+- Speeds such as `1.5M`, `10MB` and `512KiB/s`.
+- `~` in the config file, `--dir=~/x`, and the TUI.
+- User documentation in `docs/`, as a Docs7 site.
+
+### Changed
+- gosh-dl 0.8.0: SOCKS4 and SOCKS5 proxies work, `Retry-After` is honoured, and
+  downloads that share a name no longer damage each other. See the
+  [engine's changelog](https://github.com/goshitsarch-eng/gosh-dl/blob/v0.8.0/CHANGELOG.md).
+- `gosh config set` and the TUI write only what changed, and keep comments.
+- `gosh <URL>` and `gosh add --wait` share one implementation.
+- The pictures moved from `screenshots/` to `docs/images/`.
+
+### Fixed
+- Failures were only shown in the progress bar, shortened, and not at all
+  without a terminal. Every failed download is now named on stderr with its
+  reason, also for mirrors.
+- A checksum of the wrong length was only noticed after the download.
+- Ctrl+C could be missed if it arrived while an event was being handled.
+- A relative download directory was stored as given, so resuming from another
+  directory wrote somewhere else.
+- `gosh config set` refused to work on a file with an invalid value, the one
+  situation where it is needed most.
+- An empty `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` made commands fail.
+- `gosh list | head` ended with a panic message when the pipe closed.
+- Starting the TUI without a terminal failed with an obscure error.
+- A URL list that starts with a byte order mark was refused, and magnet links
+  showed `+` instead of spaces.
+- `gosh verify` printed sizes as `Some(300000)`.
+
 ## [0.7.0] - 2026-11-26
 
 ### Added

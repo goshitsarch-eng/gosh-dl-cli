@@ -1,0 +1,63 @@
+---
+title: Mirroring
+description: Download everything below a directory listing
+---
+
+```bash
+gosh mirror https://ftp.gnu.org/gnu/hello/
+```
+
+`gosh` reads the HTML directory pages, follows the links below the starting
+address, and recreates the directories locally.
+
+## Look first
+
+```bash
+gosh mirror --dry-run --depth 2 https://ftp.gnu.org/gnu/hello/
+```
+
+## Choose files
+
+```bash
+gosh mirror -d ~/mirrors --include '*.iso' --include '*.sig' --exclude 'old/*' \
+    https://example.com/releases/
+```
+
+Quote the patterns so that the shell does not expand them.
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `-d, --dir` | Where to put the files |
+| `--depth` | How many levels to follow (default 16) |
+| `--include`, `--exclude` | Patterns for the path below the start; repeatable |
+| `--prefix` | Only follow URLs below this path |
+| `--flatten` | Put all files into one directory |
+| `--overwrite` | Allow replacing local files |
+| `--fail-fast` | Stop after the first failure |
+| `--span-hosts` | Follow links to other hosts |
+| `--share-headers` | Send your headers and cookies to those hosts too |
+| `--discovery-concurrency` | Directory pages read at once (default 4) |
+| `--enqueue` | Save the mirror for later instead of starting it |
+
+The header, cookie, connection, and speed options of
+[HTTP downloads](/http-options) apply to every file.
+
+<Warning>
+  With `--span-hosts`, other hosts do not get your headers, cookies, and
+  referer. Add `--share-headers` only if you trust every host the listing links
+  to.
+</Warning>
+
+## Manage mirrors
+
+```bash
+gosh mirror list
+gosh mirror status 9966
+gosh mirror cancel 9966
+gosh mirror remove 9966 --delete-files
+```
+
+`cancel` stops the remaining files and keeps the record; `remove` deletes the
+record too. An interrupted mirror continues with `gosh resume all`.

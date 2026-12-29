@@ -1,0 +1,64 @@
+---
+title: Saved downloads
+description: Save downloads now and run, pause, or cancel them later
+---
+
+`gosh add` saves downloads without starting them. The other commands work on
+that list.
+
+```bash
+gosh add https://example.com/a.zip https://example.com/b.zip
+gosh list
+gosh resume all
+```
+
+IDs can be shortened to any unique beginning:
+
+```bash
+gosh status 4efc
+gosh resume 4efc
+gosh cancel 4efc
+```
+
+`resume` stays in the foreground until the downloads have ended. `cancel` asks
+first; `-y` skips the question, and `--delete` removes the data as well.
+
+## From a list
+
+```bash
+gosh add -i urls.txt
+some-command | gosh add -
+```
+
+One URL per line. Empty lines and lines that start with `#` are skipped.
+
+If a line is not something `gosh` can download, nothing is saved, so you can
+correct the list and run the command again. If an input is refused later, such as
+a damaged torrent file, the others are still saved and the exit code is 1.
+
+## Speed limits and priority
+
+```bash
+gosh limit 4efc --down 1.5M
+gosh limit 4efc --down none
+gosh priority 4efc high
+```
+
+A limit stays with the download until you change it. `gosh limit` sets both
+directions: one you leave out becomes unlimited.
+
+## Check and repair
+
+```bash
+gosh verify 4efc
+gosh repair 4efc
+```
+
+`verify` checks the checksum, the size, or a torrent's pieces, and exits with 1
+if something is wrong. `repair` also downloads the damaged part again.
+
+<Warning>
+  Use one `gosh` process per storage location. If another one is running,
+  `resume` and `repair` warn you: two processes that download the same file
+  damage it.
+</Warning>

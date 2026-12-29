@@ -1,0 +1,51 @@
+---
+title: Scripting
+description: JSON output, quiet mode, and running unattended
+---
+
+## JSON
+
+`--output json` prints one line, `--output json-pretty` an indented version. JSON
+goes to stdout; everything else goes to stderr. `gosh config` always prints TOML.
+
+```bash
+id=$(gosh --output json add https://example.com/file.zip | jq -r '.[0].id')
+gosh resume "$id"
+gosh --output json status "$id" | jq -r '.state.state'
+```
+
+`gosh list --ids-only` prints one ID per line:
+
+```bash
+gosh list --state error --ids-only | xargs -r gosh resume
+```
+
+## Quiet
+
+`-q` hides progress, notices, warnings, and confirmations. Errors are still
+printed, and so is what you ask for, such as `list`, `status`, and JSON.
+
+## Without questions
+
+`cancel`, `cancel-all`, `mirror cancel`, and `mirror remove` ask first. In a script,
+add `-y` (`--yes`). Without it, and without an answer, they change nothing and exit
+with 1.
+
+## Stopping
+
+Ctrl+C and SIGTERM both save the unfinished downloads before `gosh` exits, so a
+service manager can stop it safely. A second Ctrl+C exits at once.
+
+```ini gosh.service
+[Service]
+ExecStart=%h/.cargo/bin/gosh -q resume all
+SuccessExitStatus=143
+```
+
+## Logs
+
+Logs go to stderr. The default level is `warn`; `-v`, `-vv`, and `-vvv` show
+more. `RUST_LOG` overrides both. `gosh config set general.log_file ~/gosh.log`
+writes them to a file instead, which also works with the interface.
+
+See [Exit codes](/exit-codes) for what each one means.

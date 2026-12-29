@@ -1,0 +1,55 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "name": "gosh",
+  "description": "A download manager for the terminal: HTTP/HTTPS with multiple connections, BitTorrent, directory mirroring, and a full-screen interface.",
+  "colors": {
+    "primary": "#2563EB"
+  },
+  "favicon": "/favicon.svg",
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "pages": ["index", "install", "quickstart"]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "saved-downloads",
+          "http-options",
+          "torrents",
+          "mirroring",
+          "interface",
+          "scripting"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": ["commands", "configuration", "exit-codes", "upgrading"]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Releases",
+        "href": "https://github.com/goshitsarch-eng/gosh-dl-cli/releases"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/goshitsarch-eng/gosh-dl-cli"
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/goshitsarch-eng/gosh-dl-cli"
+    }
+  },
+  "agentSetup": [
+    {
+      "title": "Copy install command",
+      "copy": "cargo install gosh-dl-cli --locked"
+    }
+  ]
+}

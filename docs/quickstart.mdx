@@ -1,0 +1,56 @@
+---
+title: Quickstart
+description: The commands you will use most
+---
+
+## Download files
+
+```bash
+gosh https://example.com/file.zip
+gosh https://example.com/a.zip https://example.com/b.zip
+```
+
+Choose where it goes and what it is called:
+
+```bash
+gosh -d ~/Downloads -o archive.zip https://example.com/file.zip
+```
+
+## Continue after an interruption
+
+Ctrl+C saves unfinished downloads. Run the same command again and it continues
+where it stopped:
+
+```bash
+gosh https://example.com/big.iso
+# Ctrl+C
+gosh https://example.com/big.iso
+```
+
+It continues only if the URL, directory, name, headers, and checksum are the
+same as before. Otherwise a new download starts.
+
+## Torrents
+
+```bash
+gosh ./ubuntu.torrent
+gosh 'magnet:?xt=urn:btih:...'
+```
+
+Quote magnet links; the shell would otherwise act on the `&` in them. The
+command keeps running after the download to seed until the ratio is reached.
+Ctrl+C stops it.
+
+## A whole directory
+
+```bash
+gosh mirror https://ftp.gnu.org/gnu/hello/
+```
+
+## The interface
+
+```bash
+gosh
+```
+
+Press `a` to add a download, `?` for help, and `q` to quit.

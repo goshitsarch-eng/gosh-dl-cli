@@ -1,0 +1,58 @@
+---
+title: Torrents
+description: Choose files, control seeding, and limit how peers are found
+---
+
+```bash
+gosh ./linux.torrent
+gosh 'magnet:?xt=urn:btih:...'
+```
+
+## Look inside
+
+```bash
+gosh info ./linux.torrent
+```
+
+This lists the files with their numbers, the trackers, and the info hash.
+Nothing is downloaded.
+
+## Choose files
+
+```bash
+gosh --select-files 0,2 ./linux.torrent
+```
+
+Numbers start at 0. `--sequential` downloads in order, for watching while
+downloading.
+
+## Seeding
+
+After the download, `gosh` keeps running and uploads until the ratio is reached.
+The default is 1.0, as much as was downloaded.
+
+```bash
+gosh --seed-ratio 0.5 ./linux.torrent
+```
+
+Ctrl+C stops at any time. A ratio of 0 means no limit, not "do not seed".
+
+## Finding peers
+
+| Option | Turns off |
+| --- | --- |
+| `--no-dht` | The distributed hash table |
+| `--no-pex` | Peer exchange |
+| `--no-lpd` | Discovery on the local network |
+
+`--max-peers` limits the peers per torrent.
+
+<Warning>
+  A proxy only covers HTTP(S) trackers and web seeds. Peers, DHT, and UDP
+  trackers are contacted directly and see your address.
+</Warning>
+
+## The same torrent twice
+
+`gosh` keeps one entry per torrent and directory. Starting a torrent that is
+already saved continues that entry with the options it was saved with.

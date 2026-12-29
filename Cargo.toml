@@ -9,7 +9,7 @@ repository = "https://github.com/goshitsarch-eng/gosh-dl-cli"
 keywords = ["download", "cli", "tui", "download-manager"]
 categories = ["command-line-utilities"]
 readme = "README.md"
-exclude = [".github/", "screenshots/", "packaging/", "PRD.md", "IMPROVEMENT_PLAN.md", "technical_spec.md"]
+exclude = ["docs/", ".github/", "packaging/", "PRD.md", "IMPROVEMENT_PLAN.md", "technical_spec.md"]
 
 [features]
 default = ["tui"]

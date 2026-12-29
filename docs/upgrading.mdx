@@ -1,0 +1,38 @@
+---
+title: Upgrading
+description: What behaves differently in a new version
+---
+
+The [changelog](https://github.com/goshitsarch-eng/gosh-dl-cli/blob/main/CHANGELOG.md)
+lists every change. This page covers what can affect your scripts.
+
+## From 0.7 to 0.8
+
+**Running the same command again continues the download** instead of starting
+over next to the saved one.
+
+**Questions need an answer.** `cancel` without `-y` used to exit with 0 when the
+answer was no or there was none. It now exits with 1. The question goes to stderr.
+
+**A batch goes on after a refused input.** If one torrent file of several is
+damaged, `gosh add` saves the others, reports the damaged one, and exits with 1.
+If it could not save any, it exits with 2. A mistake in the list itself, such as a
+line that is not a URL, still stops the command before anything is saved.
+
+**One-file options are refused where they cannot apply.** `--checksum` with
+several URLs, and `--checksum` or `-o` with a torrent or Metalink file, are
+errors now. A checksum with the wrong length is refused before the download.
+
+**Mirrors keep your headers to themselves.** With `--span-hosts`, other hosts no
+longer get your headers and cookies. `--share-headers` restores that.
+
+**Less noise.** The default log level is `warn`; use `-v` for the previous
+output. `-q` now hides notices and confirmations too. Colors are off when stderr
+is not a terminal.
+
+**`gosh config set` writes one line**, not a full copy of all defaults. Files
+written by older versions still contain that copy, including the old
+`user_agent`. Delete the lines you never changed to follow the defaults again.
+
+**`gosh config path` prints only the path** to stdout, so `$(gosh config path)`
+works.

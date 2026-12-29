@@ -524,6 +524,10 @@ impl TuiApp {
             .status(id)
             .map(|s| s.metadata.name)
             .unwrap_or_else(|| id.to_gid());
+        let result = result.map(|mut report| {
+            report.detail = crate::format::verify_detail(&report.detail);
+            report
+        });
         let (message, level, outcome) = match result {
             Ok(report) if report.valid => (
                 format!("verify {name} \u{b7} data ok \u{b7} {}", report.detail),

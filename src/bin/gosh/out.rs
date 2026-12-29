@@ -134,7 +134,10 @@ pub fn confirm(question: &str) -> anyhow::Result<bool> {
     let _ = write!(io::stderr(), "{} [y/N] ", clean(question));
     let _ = io::stderr().flush();
     let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
+    if io::stdin().read_line(&mut answer)? == 0 {
+        // Nobody pressed Enter, so the line of the question is still open.
+        let _ = writeln!(io::stderr());
+    }
     let yes = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
     if !yes {
         crate::format::print_error("Not confirmed; nothing was changed (use -y to skip this)");

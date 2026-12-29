@@ -17,38 +17,42 @@ A download manager for the terminal. HTTP/HTTPS with multi-connection accelerati
 - **Integrity checks** -- `gosh verify` / `gosh repair` (and `v` / `V` in the TUI) check the data on disk and re-download what is damaged
 - **Batch operations** -- `pause-all`, `resume-all`, and `cancel-all` (CLI and TUI) with per-download outcome reporting
 - **Interactive TUI** -- tabbed download list with mirrors as single rows, network graph, details panel, activity log, search, settings editor with a weekly schedule map, and batch URL import
-- **Persistent queue** -- downloads survive restarts via SQLite (default), aria2-style JSON sidecar files, or no persistence at all (`storage_backend`)
+- **Persistent queue** -- interrupted downloads continue where they stopped, via SQLite (default), aria2-style JSON sidecar files, or no persistence at all (`storage_backend`)
 - **Bandwidth scheduling** -- time-of-day and day-of-week speed limit rules, toggled from the TUI
 - Cross-platform: Linux, macOS, and Windows
 
-### What's new in 0.7.0
+### What's new in 0.8.0
 
-- **gosh-dl 0.7.0 engine**: capability probes fall back from `HEAD` to a ranged
-  `GET`, so pre-signed URLs (S3 and friends) download and resume; single-stream
-  downloads retry; many torrent and resume fixes.
-- **Conflict policy**: `--on-conflict overwrite|rename|fail` and
-  `general.file_conflict`. The default is still `overwrite`.
-- **New commands**: `gosh verify <ID>` and `gosh repair <ID>`.
-- **New inputs**: Metalink files (`.meta4`, `.metalink`) and `--alt-url`
-  fallback mirrors.
-- **Redesigned TUI**: tabs (All / Active / Completed / Mirrors), one row per
-  mirror job, a mirrored up/down network graph, a details panel per kind of
-  download, a verify dialog, "save paused", and a schedule tab with a week map.
-- `--max-retries` now means retries *after* the first attempt; `0` tries once.
-- Rust 1.89 or newer is required.
+- **gosh-dl 0.8.0 engine**: working SOCKS proxies, `Retry-After`, proxied
+  HTTP trackers and web seeds, and many fixes for downloads that overlap, are
+  paused, or are repaired.
+- **Interrupted? Run it again.** The same command continues the saved download
+  instead of starting over.
+- **New**: `gosh limit <ID>` changes the speed limits of a saved download,
+  `--content-disposition` uses the server's file name, and SIGTERM saves
+  unfinished work like Ctrl+C does.
+- **Safer**: mirrors with `--span-hosts` keep your headers to the first host,
+  names from servers and torrents cannot control the terminal, and an empty ID
+  no longer matches your only download.
+- **Better in scripts**: every failure is explained on stderr, every command
+  that changes a download has JSON output, and `gosh config set` keeps your
+  comments.
+
+Some of this changes what scripts see: read the
+[upgrade notes](CHANGELOG.md#upgrading) first.
 
 See [CHANGELOG.md](CHANGELOG.md) and [ROLLOUT.md](ROLLOUT.md) for details.
 
 ## Screenshots
 
-![The gosh TUI: download list, network graph, details and activity](screenshots/tui.svg)
+![The gosh TUI: download list, network graph, details and activity](docs/images/tui.svg)
 
 | Schedule tab | Adding a directory URL | 80x24 terminal |
 | --- | --- | --- |
-| ![Settings dialog on the schedule tab, with the week map](screenshots/tui-schedule.svg) | ![Add dialog recognising a directory listing](screenshots/tui-add.svg) | ![Compact layout](screenshots/tui-compact.svg) |
+| ![Settings dialog on the schedule tab, with the week map](docs/images/tui-schedule.svg) | ![Add dialog recognising a directory listing](docs/images/tui-add.svg) | ![Compact layout](docs/images/tui-compact.svg) |
 
 The screenshots are rendered from the real drawing code with sample data:
-`GOSH_SCREENSHOT_DIR=screenshots cargo test screenshot -- --ignored`.
+`GOSH_SCREENSHOT_DIR=docs/images cargo test screenshot -- --ignored`.
 
 ## Install
 
@@ -101,7 +105,7 @@ gosh https://example.com/a.zip https://example.com/b.zip
 Torrents and magnet links work the same way:
 
 ```bash
-gosh magnet:?xt=urn:btih:...
+gosh 'magnet:?xt=urn:btih:...'
 gosh ./ubuntu.torrent
 ```
 
@@ -143,9 +147,16 @@ a terminal multiplexer or a service manager. `--enqueue` (formerly described
 as `--detach`) saves a paused mirror; it does not leave a worker running.
 
 Ctrl+C in direct downloads, `add --wait`, `resume`, and foreground mirrors
-pauses unfinished work and exits with code 130. With SQLite or file storage,
-use `gosh resume all` or the TUI to continue. With `storage_backend = "none"`,
-no state survives exit, so queue-only commands are rejected.
+pauses unfinished work and exits with code 130; SIGTERM does the same with 143.
+A second Ctrl+C exits at once. With SQLite or file storage, run the same command
+again, `gosh resume all`, or the TUI to continue. A repeated command continues a
+saved download only if the URL, directory, name, headers, mirrors, and checksum
+are the same. With `storage_backend = "none"`, no state survives exit, so
+queue-only commands are rejected.
+
+If another `gosh` process has the same storage open, `resume` and `repair` warn
+about it, and a repeated command starts a new download instead of continuing one
+that may still be running.
 
 ## CLI reference
 
@@ -157,10 +168,10 @@ These work with any mode or subcommand:
 |------|-------------|
 | `-c, --config <PATH>` | Config file path (env: `GOSH_CONFIG`) |
 | `-v, --verbose` | Increase log verbosity (`-v`, `-vv`, `-vvv`) |
-| `-q, --quiet` | Suppress output except errors |
+| `-q, --quiet` | Print only errors and requested data: no progress, notices or confirmations |
 | `--output <FORMAT>` | Output format: `table`, `json`, `json-pretty` |
-| `--color <WHEN>` | Color output: `auto`, `always`, `never` |
-| `--proxy <URL>` | Proxy URL (`http://`, `https://`, `socks5://`) |
+| `--color <WHEN>` | `auto` (default: only on a terminal), `always`, `never` |
+| `--proxy <URL>` | Proxy URL (`http://`, `https://`, `socks4://`, `socks5://`) |
 | `--max-retries <N>` | Retries after a failed HTTP attempt; `0` tries once (default: 3) |
 | `--on-conflict <POLICY>` | When a finished HTTP download's name is taken: `overwrite` (default), `rename`, `fail` |
 
@@ -171,14 +182,15 @@ Used when passing URLs directly (`gosh [OPTIONS] <URL>...`):
 | Flag | Description |
 |------|-------------|
 | `-d, --dir <PATH>` | Output directory |
-| `-o, --out <NAME>` | Output filename (single download only) |
+| `-o, --out <NAME>` | Output filename (one HTTP download only) |
+| `--content-disposition` | Use the file name the server suggests, for links like `/download.php?id=7` |
 | `-x, --max-connections <N>` | Connections per download (default: 8) |
-| `--max-speed <SPEED>` | Speed limit (supports `K`/`M`/`G` suffixes) |
+| `--max-speed <SPEED>` | Speed limit in bytes per second, or `500K`, `1.5M`, `2G` |
 | `-H, --header <HEADER>` | Custom header (`"Name: Value"`) |
 | `--user-agent <UA>` | User agent string |
 | `--referer <URL>` | Referer URL |
 | `--cookie <COOKIE>` | Cookie (`"name=value"`) |
-| `--checksum <HASH>` | Verify checksum (`md5:...` or `sha256:...`) |
+| `--checksum <HASH>` | Verify checksum, `md5:...` or `sha256:...` (one HTTP download only) |
 | `--alt-url <URL>` | Fallback URL serving the same file (repeatable; one HTTP download only) |
 | `--sequential` | Download pieces in order (torrents) |
 | `--select-files <IDX>` | Download specific files (comma-separated, torrents) |
@@ -195,13 +207,18 @@ magnet links, `.torrent` files and Metalink files (`.meta4`, `.metalink`). Use `
 to download now and wait for completion. Saving without `--wait` requires
 SQLite or file storage.
 
-Accepts all the direct mode options above, plus:
+Everything on the command line and in the list is checked first; a mistake saves
+nothing and exits with 1. If an input is refused after that, such as a damaged
+torrent file, the others are saved.
+
+Accepts the direct mode options above except `--no-dht`, `--no-pex`, `--no-lpd`
+and `--max-peers`, plus:
 
 | Flag | Description |
 |------|-------------|
 | `-p, --priority <LEVEL>` | `low`, `normal`, `high`, `critical` |
 | `-w, --wait` | Download in the foreground and return its success/failure exit code |
-| `-i, --input-file <FILE>` | Read URLs from a file (one per line) |
+| `-i, --input-file <FILE>` | Read URLs from a file, one per line; `#` starts a comment. `gosh add -` reads stdin |
 
 **`gosh list`** -- List all downloads.
 
@@ -221,7 +238,7 @@ Accepts all the direct mode options above, plus:
 
 **`gosh resume <ID>...`** -- Resume paused downloads and wait for completion. Use `all` to resume everything.
 
-**`gosh cancel <ID>...`** -- Cancel downloads.
+**`gosh cancel <ID>...`** -- Cancel downloads. Asks first; without a "yes" or `-y` it changes nothing and exits with 1.
 
 | Flag | Description |
 |------|-------------|
@@ -241,6 +258,15 @@ Accepts all the direct mode options above, plus:
 
 **`gosh priority <ID> <LEVEL>`** -- Set download priority (`low`, `normal`, `high`, `critical`).
 
+**`gosh limit <ID>`** -- Set a download's own speed limits, for example
+`gosh limit 4efc --down 1.5M`. They stay until changed. Both directions are set
+at once: one that is left out becomes unlimited.
+
+| Flag | Description |
+|------|-------------|
+| `--down <SPEED>` | Download limit; `none` lifts it |
+| `--up <SPEED>` | Upload limit (torrents); `none` lifts it |
+
 **`gosh verify <ID>`** -- Check a download's data on disk. Torrents re-hash
 every piece; HTTP downloads are checked against their size and, when one was
 given, their checksum. Exits `0` when the data is valid and `1` when it is not.
@@ -253,7 +279,7 @@ verifying or repairing it.
 
 **`gosh info <FILE>`** -- Parse and display torrent file metadata.
 
-**`gosh config <ACTION>`** -- Manage configuration: `show`, `path`, `get <KEY>`, `set <KEY> <VALUE>`.
+**`gosh config <ACTION>`** -- Manage configuration: `show`, `path`, `get <KEY>`, `set <KEY> <VALUE>`. `set` writes that one key and keeps the rest of the file, comments included; it also works on a file with an invalid value in it.
 
 **`gosh completions <SHELL>`** -- Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or `powershell`. Pipe the output to the appropriate completions directory for your shell.
 
@@ -287,7 +313,8 @@ gosh mirror remove <ID> --delete-files
 | `--include <GLOB>` | Only download matching files (repeatable) |
 | `--exclude <GLOB>` | Skip matching files (repeatable) |
 | `--prefix <PREFIX>` | Restrict discovered URLs to a path prefix |
-| `--span-hosts` | Follow links to other hosts (off by default) |
+| `--span-hosts` | Follow links to other hosts (off by default); they do not get your headers, cookies, or referer |
+| `--share-headers` | Send those to the other hosts too; only if you trust all of them |
 | `--flatten` | Put all files in one directory instead of preserving paths |
 | `--overwrite` | Overwrite existing local files |
 | `--fail-fast` | Abort remaining files after the first failure |
@@ -297,14 +324,14 @@ gosh mirror remove <ID> --delete-files
 
 HTTP options from direct mode (`-H`, `--user-agent`, `--referer`, `--cookie`, `-x`, `--max-speed`) also apply to each mirrored file. Overall download parallelism is governed by `engine.max_concurrent_downloads` in the config; `--discovery-concurrency` only affects the page crawl.
 
-Mirror exit codes follow the standard table below: `0` all files completed, `1` some failed, `2` all failed, `130` interrupted.
+Mirror exit codes follow the standard table below: `0` all files completed, `1` some failed, `2` all failed, `130` or `143` interrupted. The reasons for failed files are printed to stderr.
 
 ## TUI
 
 Run `gosh` with no arguments.
 
 ```
- gosh v0.7.0 │ ↓ 50.0 MB/s ↑ 900 KB/s │ 8 downloads │ ⟳ 1 mirror (60/214 files) │ ⏱ rule 1 · 09–17 weekdays · ↓ 2M ↑ 256K
+ gosh v0.8.0 │ ↓ 50.0 MB/s ↑ 900 KB/s │ 8 downloads │ ⟳ 1 mirror (60/214 files) │ ⏱ rule 1 · 09–17 weekdays · ↓ 2M ↑ 256K
 ╭ Downloads 8 ─────────────────────────────────────╮╭ Network last 13 s ───────────╮
 │ 1 All 8 │ 2 Active 4 │ 3 Completed 2 │ 4 Mirrors 1││ ↓ 50.0 MB/s   peak 61.0 MB/s │
 │▶ ⠷ HTTP×8   ubuntu-26.04-desktop.iso  Downloading ││      ▂▅▇████▇▅▃              │
@@ -372,7 +399,8 @@ The rows are the same keys `gosh config set` takes, and accept the same values
 (`2M`, `512K`, empty for unlimited). Settings marked `↻` (storage, logging,
 proxy, timeouts) take effect the next time gosh starts; everything else,
 including the conflict policy, concurrency and speed limits, applies
-immediately. An invalid value is rejected and never half-applied; a failed
+immediately. Only what you change is written to the config file; options of this
+run, such as `--proxy`, are not. An invalid value is rejected and never half-applied; a failed
 save keeps your draft. The Schedule tab lists the rules, shows which one is in
 force for every hour of the week, and toggles a rule with `Enter`. Rules are
 added and edited in the config file.
@@ -394,7 +422,7 @@ Override the path with `-c <PATH>` or the `GOSH_CONFIG` environment variable.
 ```toml
 [general]
 download_dir = "~/Downloads"
-log_level = "info"                      # overridden by -v / --quiet / RUST_LOG
+log_level = "warn"                      # overridden by -v / --quiet / RUST_LOG
 # log_file = "/path/to/gosh.log"         # optional; useful for TUI diagnostics
 storage_backend = "sqlite"              # sqlite (default), file (JSON sidecars), none
 file_conflict = "overwrite"             # overwrite (default), rename ("name (1).ext"), fail
@@ -440,6 +468,9 @@ show_peers = true
 Every key can be read and written from the command line, for example
 `gosh config set general.file_conflict rename` or
 `gosh config set engine.global_download_limit 2M` (`unlimited` clears a limit).
+Leave out the keys you do not want to change. Files written by 0.7.0 and older
+contain a copy of every default of that version, such as `user_agent`; delete
+those lines to follow the current ones.
 
 ## Environment variables
 
@@ -453,15 +484,28 @@ Every key can be read and written from the command line, for example
 | `RUST_LOG` | Override log level filter |
 
 Proxy precedence: `--proxy` flag > config file > `HTTPS_PROXY` > `HTTP_PROXY` > `ALL_PROXY`.
+The first one that is set is used for every URL; an empty variable counts as not
+set. `NO_PROXY` is not supported.
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Command succeeded; foreground downloads completed, or queue-only work was saved |
-| 1 | Some downloads failed, or configuration/command validation failed |
-| 2 | All monitored downloads failed, or argument parsing failed |
+| 1 | Some downloads failed, `verify` found damage, a question was not confirmed, or configuration/command validation failed |
+| 2 | All downloads failed or were refused, or argument parsing failed |
 | 130 | Interrupted (Ctrl+C); unfinished work paused for resume when persistence is enabled |
+| 143 | Stopped by SIGTERM (Linux and macOS); the same as for 130 |
+
+## Documentation site
+
+[`docs/`](docs) holds the user documentation as a
+[Docs7](https://context7.com/docs/docs7) site: `docs.json` and one MDX file per
+page. Preview it with Node.js 20.19 or newer:
+
+```bash
+npx @upstash/docs7 dev ./docs
+```
 
 ## Building from source
 
@@ -487,7 +531,7 @@ To release a version:
 
 1. Set the version in `Cargo.toml`, add its section to `CHANGELOG.md`, and
    merge to `main`.
-2. Tag it and push the tag: `git tag v0.7.0 && git push origin v0.7.0`.
+2. Tag it and push the tag: `git tag v0.8.0 && git push origin v0.8.0`.
    [`release.yml`](.github/workflows/release.yml) reruns CI, then creates the
    GitHub release with the six archives, `SHA256SUMS`, and the changelog
    section as release notes. It refuses a tag that does not match

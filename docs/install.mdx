@@ -1,0 +1,43 @@
+---
+title: Install
+description: Prebuilt programs, cargo, or from source
+---
+
+<Tabs>
+  <Tab title="Prebuilt">
+    Every [release](https://github.com/goshitsarch-eng/gosh-dl-cli/releases) has
+    programs for Linux, macOS, and Windows, each for x86_64 and ARM64, and a
+    `SHA256SUMS` file to check them with. The Linux ones are static and run on
+    any distribution.
+  </Tab>
+  <Tab title="Cargo">
+    Needs Rust 1.89 or newer.
+
+    ```bash
+    cargo install gosh-dl-cli --locked
+    ```
+
+    Without the full-screen interface, for a smaller program:
+
+    ```bash
+    cargo install gosh-dl-cli --locked --no-default-features
+    ```
+  </Tab>
+  <Tab title="Source">
+    ```bash
+    git clone https://github.com/goshitsarch-eng/gosh-dl-cli
+    cd gosh-dl-cli
+    cargo build --release --locked
+    cp target/release/gosh ~/.local/bin/
+    ```
+  </Tab>
+</Tabs>
+
+## Shell completions
+
+```bash
+gosh completions bash > ~/.local/share/bash-completion/completions/gosh
+```
+
+`zsh`, `fish`, `elvish`, and `powershell` work too. Put the output where your
+shell looks for completions.

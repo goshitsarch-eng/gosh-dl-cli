@@ -1,0 +1,100 @@
+---
+title: Configuration
+description: The config file, its settings, and environment variables
+---
+
+```bash
+gosh config path
+gosh config show
+gosh config get engine.max_peers
+gosh config set engine.global_download_limit 2M
+```
+
+`set` changes that one line and keeps the rest of the file, including your
+comments. If the file has a mistake in it, `set` can also correct it.
+
+## Example
+
+```toml config.toml
+[general]
+download_dir = "~/Downloads"
+file_conflict = "rename"
+
+[engine]
+max_concurrent_downloads = 3
+global_download_limit = 2097152
+seed_ratio = 1.5
+
+[tui]
+theme = "light"
+```
+
+Leave out what you do not want to change.
+
+## general
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `download_dir` | Your downloads folder | Where files go without `-d` |
+| `database_path` | In the data folder | Where the list of downloads is saved |
+| `storage_backend` | `sqlite` | `sqlite`, `file` (JSON files), or `none` |
+| `file_conflict` | `overwrite` | `overwrite`, `rename`, or `fail` |
+| `log_file` | none | Write logs here instead of to stderr |
+| `log_level` | `warn` | `off`, `error`, `warn`, `info`, `debug`, or `trace` |
+
+## engine
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_concurrent_downloads` | 5 | Downloads that run at once |
+| `max_connections_per_download` | 8 | Connections per file |
+| `min_segment_size` | 1048576 | Smallest part of a file per connection, in bytes |
+| `global_download_limit` | none | Bytes per second for everything; 0 is unlimited |
+| `global_upload_limit` | none | The same for uploads |
+| `max_retries` | 3 | Retries after the first attempt |
+| `connect_timeout` | 30 | Seconds |
+| `read_timeout` | 60 | Seconds |
+| `user_agent` | `gosh-dl/<version>` | Sent with every request |
+| `proxy_url` | none | HTTP, HTTPS, SOCKS4, or SOCKS5 |
+| `accept_invalid_certs` | `false` | Skip certificate checks; dangerous |
+| `enable_dht`, `enable_pex`, `enable_lpd` | `true` | Ways to find peers |
+| `max_peers` | 55 | Per torrent |
+| `seed_ratio` | 1.0 | When to stop seeding |
+
+## tui
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `theme` | `dark` | `dark`, `light`, or `macchiato` |
+| `refresh_rate_ms` | 250 | Time between updates |
+| `show_speed_graph` | `true` | Show the network graph |
+| `show_peers` | `true` | Show the peers of a torrent |
+
+## Schedule
+
+Rules limit the speed by day and hour. The first one that matches is used.
+
+```toml config.toml
+[[schedule.rules]]
+start_hour = 9
+end_hour = 17
+days = "weekdays"
+download_limit = "2M"
+upload_limit = "512K"
+```
+
+`days` is `all`, `weekdays`, `weekends`, or a list such as `mon,wed,fri`. The end
+hour is included, so this rule runs until 17:59. `enabled = false` switches a rule
+off without deleting it.
+
+## Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `GOSH_CONFIG` | Path of the config file |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` | Proxy, if neither `--proxy` nor `proxy_url` is set |
+| `NO_COLOR` | No colors |
+| `RUST_LOG` | Log filter; overrides the level |
+
+Command-line options win over the config file, and the config file wins over the
+proxy variables.

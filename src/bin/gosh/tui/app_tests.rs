@@ -1041,8 +1041,8 @@ async fn views_keep_the_selection_and_reordering_sticks() {
 }
 
 // ---------------------------------------------------------------------
-// README screenshots:
-//   GOSH_SCREENSHOT_DIR=screenshots cargo test screenshot -- --ignored
+// README and documentation screenshots:
+//   GOSH_SCREENSHOT_DIR=docs/images cargo test screenshot -- --ignored
 // renders the demo screen to SVG.
 // ---------------------------------------------------------------------
 
@@ -1138,7 +1138,7 @@ fn svg(buffer: &Buffer, theme: &Theme) -> String {
 }
 
 #[tokio::test]
-#[ignore = "writes the README screenshots; needs GOSH_SCREENSHOT_DIR"]
+#[ignore = "writes the README and documentation screenshots; needs GOSH_SCREENSHOT_DIR"]
 async fn screenshot() {
     let Some(dir) = std::env::var_os("GOSH_SCREENSHOT_DIR") else {
         return;

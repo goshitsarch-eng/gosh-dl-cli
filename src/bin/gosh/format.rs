@@ -145,6 +145,21 @@ pub fn error_kind_label(kind: &str) -> String {
     }
 }
 
+/// The engine's explanation of a verification result. For a file without a
+/// checksum it contains the sizes in Rust's debug notation, `Some(300)`.
+pub fn verify_detail(detail: &str) -> String {
+    match detail.split_once("size check: ") {
+        Some((start, sizes)) => {
+            let sizes = sizes
+                .replace("Some(", "")
+                .replace(')', "")
+                .replace("None", "unknown");
+            format!("{start}size check: {sizes} bytes")
+        }
+        None => detail.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +168,16 @@ mod tests {
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+    }
+
+    #[test]
+    fn verification_results_are_readable() {
+        assert_eq!(
+            verify_detail("no checksum configured; size check: Some(3) vs expected None"),
+            "no checksum configured; size check: 3 vs expected unknown bytes"
+        );
+        let missing = "file missing: /a/Some(None).bin";
+        assert_eq!(verify_detail(missing), missing);
     }
 
     #[test]

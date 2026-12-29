@@ -189,6 +189,32 @@ fn an_unconfirmed_cancel_is_a_failure_and_changes_nothing() {
 }
 
 #[test]
+fn an_unanswered_question_ends_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = temp_config(&dir);
+    let id = add(&config, "http://127.0.0.1:9/file");
+    isolated_gosh(&config)
+        .args(["cancel", &id])
+        .write_stdin("")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("[y/N] \nerror: Not confirmed"));
+}
+
+#[test]
+fn a_mistake_in_the_list_saves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = temp_config(&dir);
+    isolated_gosh(&config)
+        .args(["add", "-"])
+        .write_stdin("http://127.0.0.1:9/a\nnot a url\n")
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("not a url"));
+    assert_eq!(saved(&config).len(), 0);
+}
+
+#[test]
 fn a_refused_input_does_not_hide_the_accepted_ones() {
     let dir = tempfile::tempdir().unwrap();
     let config = temp_config(&dir);

@@ -1,0 +1,40 @@
+---
+title: Introduction
+description: A download manager for the terminal, for HTTP/HTTPS and BitTorrent
+---
+
+`gosh` downloads files over several connections at once, resumes what was
+interrupted, and handles torrents, magnet links, Metalink files, and whole
+directory listings.
+
+```bash
+gosh https://example.com/file.zip
+```
+
+![The gosh interface: download list, network graph, details, and activity](/images/tui.svg)
+
+## Three ways to use it
+
+<Columns cols={3}>
+  <Card title="Direct" icon="zap" href="/quickstart">
+    Pass URLs and watch the progress bars.
+  </Card>
+  <Card title="Interface" icon="layout-dashboard" href="/interface">
+    Run `gosh` without arguments for a full-screen view.
+  </Card>
+  <Card title="Commands" icon="terminal" href="/saved-downloads">
+    Save downloads, resume them later, and script it all with JSON.
+  </Card>
+</Columns>
+
+## Good to know
+
+- There is no background process. Downloads run while `gosh` runs. Use a
+  terminal multiplexer or a service manager for long transfers.
+- Interrupted downloads are saved. Run the same command again, or
+  `gosh resume all`, to continue.
+- Existing files are replaced by default. Use `--on-conflict rename` or `fail`
+  to keep them.
+
+`gosh` is built on the [gosh-dl](https://github.com/goshitsarch-eng/gosh-dl)
+engine, which you can also embed in your own Rust program.

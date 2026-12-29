@@ -28,12 +28,13 @@ fn print_report(
     report: &VerifyReport,
     repair_started: Option<bool>,
 ) -> Result<()> {
+    let detail = crate::format::verify_detail(&report.detail);
     let json = Report {
         id: id.to_gid(),
         name,
         valid: report.valid,
         bad_pieces: report.bad_pieces,
-        detail: &report.detail,
+        detail: &detail,
         repair_started,
     };
     match output {
@@ -47,7 +48,7 @@ fn print_report(
             if report.bad_pieces > 0 {
                 outln!("Bad:      {} piece(s)", report.bad_pieces);
             }
-            outln!("Detail:   {}", report.detail);
+            outln!("Detail:   {}", crate::out::clean(&detail));
         }
     }
     Ok(())

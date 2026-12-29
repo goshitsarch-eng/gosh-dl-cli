@@ -1,0 +1,21 @@
+---
+title: Exit codes
+description: What gosh returns to the shell
+---
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Everything worked |
+| 1 | Some downloads failed, `verify` found damage, a question was not confirmed, or an option, setting, or ID is wrong |
+| 2 | All downloads failed, or the command line could not be parsed |
+| 130 | Ctrl+C; unfinished downloads are saved |
+| 143 | SIGTERM (Linux and macOS); unfinished downloads are saved |
+
+The reason for every failed download is printed to stderr, with or without a
+terminal:
+
+```text
+error: https://example.com/gone.zip: Network error: HTTP error: 404 Not Found
+```
+
+With `storage_backend = "none"`, nothing is saved when `gosh` exits.

@@ -1,0 +1,50 @@
+---
+title: Interface
+description: The full-screen view and its keys
+---
+
+Run `gosh` without arguments.
+
+![Download list, network graph, details, and activity](/images/tui.svg)
+
+It adapts to the size of the terminal. From 100x24 it shows all four panels;
+smaller ones get a compact list.
+
+## Add downloads
+
+`a` takes a URL, a magnet link, or the path of a torrent or Metalink file. A URL
+that ends in `/` is mirrored; `Tab` switches to a single download. `Enter`
+starts it and `F3` saves it paused. `A` takes a whole list.
+
+![The add dialog recognizing a directory listing](/images/tui-add.svg)
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `a`, `A` | Add one download, add a list |
+| `p`, `r` | Pause, resume or retry |
+| `v`, `V` | Verify, verify and repair |
+| `c`, `d` | Cancel, cancel and delete the files |
+| `P`, `R`, `C` | Pause, resume, or cancel all |
+| `1` to `4`, `Tab` | All, active, completed, mirrors |
+| `/` | Filter the list |
+| `S` | Settings and schedule |
+| `L` | Show or hide the activity log |
+| `j`, `k`, arrows | Move |
+| `?` | Help |
+| `q` | Quit; running downloads are saved |
+
+A mirror is one row, and its keys act on the whole job. A waiting download shows
+its place in the queue in the details.
+
+## Settings
+
+`S` edits the same settings as `gosh config set`. Only what you change is
+written to the config file. Options of the current run, such as `--proxy`, are
+not. Settings marked `↻` take effect the next time `gosh` starts.
+
+The last tab shows the bandwidth schedule. `Enter` switches a rule on or off.
+Rules are written in the [config file](/configuration#schedule).
+
+![The schedule with a map of the week](/images/tui-schedule.svg)

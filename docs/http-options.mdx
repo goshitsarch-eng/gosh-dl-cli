@@ -1,0 +1,84 @@
+---
+title: HTTP options
+description: Names, existing files, checksums, mirrors, headers, and speed
+---
+
+These options work with `gosh <URL>` and with `gosh add`.
+
+## File names
+
+The name comes from the URL. Set your own with `-o`, or take the one the server
+suggests, which helps with links like `/download.php?id=7`:
+
+```bash
+gosh -o report.pdf 'https://example.com/download.php?id=7'
+gosh --content-disposition 'https://example.com/download.php?id=7'
+```
+
+## Existing files
+
+```bash
+gosh --on-conflict rename https://example.com/report.pdf
+```
+
+| Policy | Result |
+| --- | --- |
+| `overwrite` | Replace the existing file (default) |
+| `rename` | Save as `report (1).pdf` |
+| `fail` | Keep the existing file and leave the new data in `report.pdf.part` |
+
+`gosh config set general.file_conflict rename` makes it permanent.
+
+## Checksums
+
+```bash
+gosh --checksum sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 \
+    https://example.com/file.zip
+```
+
+`md5:` works too. A file that does not match never replaces an existing one.
+The option is for a single download.
+
+## Mirrors
+
+```bash
+gosh --alt-url https://mirror.example.org/big.iso https://example.com/big.iso
+```
+
+The file is fetched from both, and from the other one if one fails. Repeat the
+option for more. A [Metalink](https://www.rfc-editor.org/rfc/rfc5854) file
+(`.meta4`) lists files with their mirrors and checksums:
+
+```bash
+gosh ./release.meta4
+```
+
+## Headers and cookies
+
+```bash
+gosh -H 'Authorization: Bearer TOKEN' --cookie 'session=abc' \
+    --referer https://example.com/ https://example.com/private.zip
+```
+
+## Connections and speed
+
+```bash
+gosh -x 4 --max-speed 1.5M https://example.com/file.zip
+```
+
+Speeds are bytes per second, with an optional `K`, `M`, or `G` (powers of 1024).
+
+## Retries
+
+`--max-retries` counts the attempts after the first one. `0` tries once.
+
+## Proxies
+
+```bash
+gosh --proxy socks5://127.0.0.1:1080 https://example.com/file.zip
+```
+
+HTTP, HTTPS, SOCKS4, and SOCKS5 proxies work. Without the option, `gosh` uses
+the proxy in the config file, then `HTTPS_PROXY`, `HTTP_PROXY`, and `ALL_PROXY`,
+in that order and for every URL. An empty variable counts as not set. `NO_PROXY`
+is not supported.
