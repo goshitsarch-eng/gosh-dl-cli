@@ -1,6 +1,7 @@
 # gosh-dl-cli
 
 [![Crates.io](https://img.shields.io/crates/v/gosh-dl-cli)](https://crates.io/crates/gosh-dl-cli)
+[![User guide](https://img.shields.io/badge/documentation-user%20guide-2563EB.svg)](https://goshitsarch-eng-gosh-dl-cli.docs7.io/)
 [![Engine docs](https://img.shields.io/docsrs/gosh-dl)](https://docs.rs/gosh-dl/latest/gosh_dl/)
 [![Docs available on Context7](https://img.shields.io/badge/Context7-docs%20available-blue.svg)](https://context7.com/goshitsarch-eng/gosh-dl-cli)
 [![CI](https://github.com/goshitsarch-eng/gosh-dl-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/goshitsarch-eng/gosh-dl-cli/actions/workflows/ci.yml)
@@ -500,9 +501,10 @@ set. `NO_PROXY` is not supported.
 
 ## Documentation site
 
-[`docs/`](docs) holds the user documentation as a
-[Docs7](https://context7.com/docs/docs7) site: `docs.json` and one MDX file per
-page. Preview it with Node.js 20.19 or newer:
+The user documentation is at <https://goshitsarch-eng-gosh-dl-cli.docs7.io/>.
+Its source is in [`docs/`](docs), a [Docs7](https://context7.com/docs/docs7) site:
+`docs.json` and one MDX file per page. Every push to `main` updates it. Preview
+changes with Node.js 20.19 or newer:
 
 ```bash
 npx @upstash/docs7 dev ./docs
